@@ -75,4 +75,13 @@ public final class ScheduledJobCoordinator<P> {
         activeScanSequence = 0L;
         return completed;
     }
+
+    /** Releases a finished scan's tokens back to the queue when another pass is required. */
+    public synchronized boolean continueAfterScan(long sequence) {
+        if (sequence == 0L || sequence != activeScanSequence) return false;
+        waitingTokens.addAll(inFlightTokens);
+        inFlightTokens.clear();
+        activeScanSequence = 0L;
+        return true;
+    }
 }

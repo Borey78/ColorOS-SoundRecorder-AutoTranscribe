@@ -17,7 +17,7 @@ import de.robv.android.xposed.XposedHelpers;
 /** Completes the native background entry point's missing worker initialization. */
 final class SummaryServiceHook {
     static final String PACKAGE = "com.coloros.accessibilityassistant";
-    private static final String SUPPORTED_VERSION = "16.3.12";
+    private static final String SUPPORTED_VERSION = "17.1.24";
     private static final Object INSTALL_LOCK = new Object();
     private static boolean attachHookInstalled;
     private static boolean installAttempted;
@@ -88,7 +88,7 @@ final class SummaryServiceHook {
             binder = foundBinder;
             requireMethod(binder, "callSummaryKit", String.class, String.class, Bundle.class);
         } catch (Throwable error) {
-            logCompatibility("AI summary service 16.3.12 is missing a required capability; hook not installed", error);
+            logCompatibility("AI summary service 17.1.24 is missing a required capability; hook not installed", error);
             return;
         }
 
@@ -102,7 +102,7 @@ final class SummaryServiceHook {
                             handleCall(binder, effectiveLoader, param);
                         }
                     });
-            logCompatibility("AI summary service 16.3.12 hook active", null);
+            logCompatibility("AI summary service 17.1.24 hook active", null);
         } catch (Throwable error) {
             logCompatibility("AI summary service hook installation failed", error);
         }

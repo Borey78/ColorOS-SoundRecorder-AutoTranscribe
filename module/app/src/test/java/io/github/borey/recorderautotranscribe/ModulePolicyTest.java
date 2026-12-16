@@ -8,8 +8,8 @@ import org.junit.Test;
 
 public class ModulePolicyTest {
     @Test public void onlyTargetsTheInspectedRecorderVersion() {
-        assertTrue(ModulePolicy.supports("16.17.8"));
-        assertTrue(!ModulePolicy.supports("16.17.9"));
+        assertTrue(ModulePolicy.supports("17.7.10"));
+        assertTrue(!ModulePolicy.supports("17.7.11"));
     }
 
     @Test public void keepsTheRecorderManualQueueCapacity() {

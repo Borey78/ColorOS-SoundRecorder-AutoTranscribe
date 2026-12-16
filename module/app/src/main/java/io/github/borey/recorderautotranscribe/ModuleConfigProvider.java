@@ -22,7 +22,7 @@ public final class ModuleConfigProvider extends ContentProvider {
     private static final String STATUS_VALUE_PREFIX = "status_value.";
     private static final long LIVE_SNAPSHOT_TTL_MILLIS = 45_000L;
     private static final String[] SNAPSHOT_COUNT_FIELDS = {
-            "total", "running", "summaries", "transcribed", "summarized", "skipped", "unfinished"
+            "total", "running", "summaries", "transcribed", "summarized", "skipped", "unfinished", "pendingTranscription", "pendingSummary", "reservedSummaries"
     };
     private ArrayList<Bundle> rows = new ArrayList<>(), pending = new ArrayList<>();
     private Bundle status = new Bundle(), command = new Bundle();

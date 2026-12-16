@@ -15,7 +15,7 @@ import de.robv.android.xposed.XposedHelpers;
 
 /** Adds one native-looking entry to the supported recorder's own settings screen. */
 final class RecorderSettingsEntry {
-    private static final String FRAGMENT = "th.f";
+    private static final String FRAGMENT = "com.soundrecorder.setting.setting.n";
     private static final String ACTIVITY = "com.soundrecorder.setting.setting.SettingRecorderActivity";
     private static final String KEY = "recorder_auto_transcribe_settings";
 

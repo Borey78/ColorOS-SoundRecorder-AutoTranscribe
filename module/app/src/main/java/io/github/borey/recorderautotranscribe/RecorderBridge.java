@@ -48,6 +48,7 @@ final class RecorderBridge {
     private long handled;
     private boolean supported;
     private boolean summaryInitialized;
+    private long lastSummaryConnectAttempt;
     private int summaryInitRechecks;
     private final Runnable tick = this::scan;
     private final Map<Long, Long> submitted = new HashMap<>();
@@ -585,7 +586,7 @@ final class RecorderBridge {
     private Map<?,?> taskMap() throws Exception { return (Map<?,?>) invoke(field(MANAGER,"INSTANCE"), "getTaskMaps"); }
     private Set<Long> nativeSummaryActive() throws Exception {
         Set<Long> result = new HashSet<>();
-        result.addAll((Set<Long>) ((Map<?,?>) field("com.soundrecorder.summary.request.c0","b")).keySet());
+        result.addAll((Set<Long>) ((Map<?,?>) field("com.soundrecorder.summary.request.m","b")).keySet());
         result.addAll((Set<Long>) ((Map<?,?>)invoke(field("com.soundrecorder.common.constant.ConvertTask","INSTANCE"),"getCacheAiSummaryTasks")).keySet());
         return result;
     }
@@ -850,13 +851,18 @@ final class RecorderBridge {
             }
             boolean summaryReady=true;
             if(!summaryInitialized) {
-                stat("com.soundrecorder.summary.kit.w","v");
+                stat("com.soundrecorder.summary.kit.e","w");
                 summaryInitialized=true;
             }
-            if(settings.enabled && settings.aiSummaryEnabled && (Boolean)stat("com.soundrecorder.summary.kit.w","o")
-                    && !(Boolean)field("com.soundrecorder.summary.kit.w","q")) {
-                onMain(()->stat("com.soundrecorder.summary.kit.w","n"));
-                summaryReady=false;
+            boolean summarySupported = (Boolean) stat("com.soundrecorder.summary.kit.e","p");
+            if(settings.enabled && settings.aiSummaryEnabled && summarySupported
+                    && !(Boolean)field("com.soundrecorder.summary.kit.e","q")) {
+                onMain(()->stat("com.soundrecorder.summary.kit.e","o"));
+            }
+            if(settings.enabled && settings.aiSummaryEnabled && summarySupported
+                    && now-lastSummaryConnectAttempt>=30_000L) {
+                lastSummaryConnectAttempt=now;
+                onMain(()->{ NativeSummaryConnection.connect(loader); return null; });
             }
             Set<Long> persistedTranscriptionInFlight=inFlightRetryIds("t");
             int transCount = running.size(), summaryCount = summaries.size();
@@ -996,7 +1002,7 @@ final class RecorderBridge {
                                 throwIfStoppedJobScan();
                                 boolean accepted = (Boolean) onMainScheduledScan(() -> (Boolean)invoke(
                                         field("com.soundrecorder.convertservice.api.ConvertThreadManageApi","INSTANCE"),
-                                        "startOrResumeConvert",id,type,0));
+                                        "startOrResumeConvert",id,type,0,false,false,false,null));
                                 nativeCallReturned=true;
                                 if (accepted) { textState = "已提交，等待录音机响应"; }
                                 else {
@@ -1249,13 +1255,13 @@ final class RecorderBridge {
         }
     }
     private void startSummary(long id,Object converted) throws Exception {
-        Object api = field("com.soundrecorder.summary.api.f","a");
+        Object api = field("com.soundrecorder.summary.api.b","a");
         String textPath = str(converted,"getConvertTextfilePath");
         Object record = stat("com.soundrecorder.common.db.MediaDBUtils","queryRecordById",id);
         if (record == null) throw new IllegalStateException("源录音已不存在");
         invoke(field("com.soundrecorder.common.constant.ConvertTask","INSTANCE"),"addCacheSummaryTask",id,1);
-        if ((Boolean) stat("com.soundrecorder.summary.kit.w","o")) {
-            Uri textUri=(Uri)stat("com.soundrecorder.summary.kit.w","g",textPath);
+        if ((Boolean) stat("com.soundrecorder.summary.kit.e","p")) {
+            Uri textUri=(Uri)stat("com.soundrecorder.summary.kit.e","h",textPath);
             if(textUri==null)throw new IllegalStateException("无法为摘要服务读取转写文件");
             Bundle request=new Bundle();
             request.putBoolean("recorder_auto_queue",true);
@@ -1265,7 +1271,7 @@ final class RecorderBridge {
             request.putString("asrUrl",textUri.toString());
             request.putString("sourceTitle",str(record,"getDisplayName"));
             request.putString("speakers",str(converted,"getHistoryRoleName"));
-            request.putString("outputLanguage",(String)stat("com.soundrecorder.summary.kit.w","j"));
+            request.putString("outputLanguage",(String)stat("com.soundrecorder.summary.kit.e","k"));
             request.putString("inputLanguage",request.getString("outputLanguage"));
             request.putBoolean("needGeneratingData",true); request.putBoolean("needFinishData",true);
             request.putBoolean("justOpenPanel",false); request.putBoolean("tagHasChanged",false);
@@ -1275,8 +1281,8 @@ final class RecorderBridge {
             } catch(Exception e) {summarySubmitted.remove(id);throw e;}
         } else {
             int type=((Number)stat("com.soundrecorder.common.utils.RecordModeUtil","getRecordTypeForMediaRecord",record)).intValue();
-            invoke(api,"k",id,type,invoke(record,"getDateCreated"),invoke(record,"getDuration"),
-                    str(record,"getCallerName"),str(record,"getData"),textPath);
+            invoke(api,"m",id,type,invoke(record,"getDateCreated"),invoke(record,"getDuration"),
+                    str(record,"getCallerName"),str(record,"getData"),textPath,false);
         }
     }
     private String errorText(Throwable e) {
