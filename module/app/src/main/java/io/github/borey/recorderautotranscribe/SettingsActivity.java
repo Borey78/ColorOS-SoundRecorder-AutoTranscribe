@@ -7,11 +7,14 @@ import android.graphics.*;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
 import android.os.*;
+import android.provider.DocumentsContract;
 import android.text.*;
 import android.view.*;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
+import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.*;
@@ -671,7 +674,7 @@ public final class SettingsActivity extends Activity {
     private int transcriptionColor(Bundle row) {
         String state = row.getString("transcription", "");
         if (row.getBoolean("complete")) return COLOR_SUCCESS_TEXT;
-        if (failed(state) || !row.getString("error", "").trim().isEmpty()) return COLOR_ERROR_TEXT;
+        if (row.getBoolean("quarantined1008") || failed(state) || !row.getString("error", "").trim().isEmpty()) return COLOR_ERROR_TEXT;
         if (row.getBoolean("active") || waiting(state)) return COLOR_WARNING_TEXT;
         return COLOR_SECONDARY_TEXT;
     }
@@ -679,7 +682,7 @@ public final class SettingsActivity extends Activity {
     private int transcriptionBg(Bundle row) {
         String state = row.getString("transcription", "");
         if (row.getBoolean("complete")) return COLOR_SUCCESS_BG;
-        if (failed(state) || !row.getString("error", "").trim().isEmpty()) return COLOR_ERROR_BG;
+        if (row.getBoolean("quarantined1008") || failed(state) || !row.getString("error", "").trim().isEmpty()) return COLOR_ERROR_BG;
         if (row.getBoolean("active") || waiting(state)) return COLOR_WARNING_BG;
         return COLOR_PILL_NEUTRAL;
     }
@@ -712,34 +715,123 @@ public final class SettingsActivity extends Activity {
         return COLOR_PILL_NEUTRAL;
     }
 
+    private String explainCodeHint(String text) {
+        if (text == null || text.trim().isEmpty()) return "";
+        if (text.contains("100001")) return "（原服务拒绝/风控或内容异常，不可重试）";
+        if (text.contains("100021")) return "（原服务标记不可重试）";
+        if (text.contains("100010")) return "（网络错误，可重试）";
+        if (text.contains("1008")) return "（原服务拒绝转写）";
+        return "";
+    }
+
+    private String inlineFailureReason(Bundle row) {
+        StringBuilder sb = new StringBuilder();
+        String error = row.getString("error", "").trim();
+        String transcription = row.getString("transcription", "").trim();
+        String summaryState = row.getString("summary", "").trim();
+
+        if (row.getBoolean("quarantined1008")) {
+            sb.append("转写已隔离 (1008)：原服务连续拒绝，已导出待电脑端兜底");
+        } else if (!row.getBoolean("complete") && (!error.isEmpty() || failed(transcription))) {
+            String detail = !error.isEmpty() ? error : transcription;
+            sb.append("转写失败：").append(detail).append(explainCodeHint(detail));
+        }
+
+        if (!shortText(row) && !row.getBoolean("summaryDone") && failed(summaryState)) {
+            if (sb.length() > 0) sb.append("\n");
+            sb.append("摘要失败：").append(summaryState).append(explainCodeHint(summaryState));
+        }
+        return sb.toString();
+    }
+
     private void showResults(Bundle row) {
         final ArrayList<String> labels = new ArrayList<>();
         final ArrayList<String> targets = new ArrayList<>();
         if (row.getParcelable("openTranscript") != null) { labels.add("查看转写结果"); targets.add("openTranscript"); }
         if (row.getParcelable("openSummary") != null) { labels.add("查看 AI 摘要"); targets.add("openSummary"); }
+        String summaryState = row.getString("summary", "状态未知");
         StringBuilder message = new StringBuilder("转写\n").append(row.getString("transcription", "状态未知"))
-                .append("\n\nAI 摘要\n").append(row.getString("summary", "状态未知"));
+                .append("\n\nAI 摘要\n").append(summaryState);
         if (shortText(row)) message.append("\n\n100013 表示文本少于 100 字，摘要服务已正常跳过，不需要重试。");
+        String summaryHint = explainCodeHint(summaryState);
+        if (!summaryHint.isEmpty()) message.append("\n").append(summaryHint);
         String error = row.getString("error", "");
-        if (!error.trim().isEmpty()) message.append("\n\n失败详情\n").append(error);
+        if (!error.trim().isEmpty()) message.append("\n\n失败详情\n").append(error).append(explainCodeHint(error));
         AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("转写与摘要").setMessage(message).setNegativeButton("关闭", null);
         if (!labels.isEmpty()) dialog.setItems(labels.toArray(new String[0]), (d, which) -> openNative(row, targets.get(which), "结果尚未生成"));
         dialog.show();
     }
 
+    private String publicRelativeDir(String path) {
+        if (path == null) return null;
+        String trimmed = path.trim();
+        String rel = null;
+        if (trimmed.startsWith("/storage/emulated/0/")) rel = trimmed.substring("/storage/emulated/0/".length());
+        else if (trimmed.startsWith("/sdcard/")) rel = trimmed.substring("/sdcard/".length());
+        if (rel == null || rel.isEmpty()) return null;
+        int slash = rel.lastIndexOf('/');
+        return slash > 0 ? rel.substring(0, slash) : "";
+    }
+
+    private void openInFileManager(String filePath) {
+        String relDir = publicRelativeDir(filePath);
+        if (relDir == null) {
+            Toast.makeText(this, "该路径位于应用私有目录，已改为复制路径", Toast.LENGTH_SHORT).show();
+            copy("文件路径", filePath);
+            return;
+        }
+        Uri dirUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:" + relDir);
+        String[] packages = new String[] { "com.coloros.filemanager", "com.android.documentsui", null };
+        for (String pkg : packages) {
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(dirUri, DocumentsContract.Document.MIME_TYPE_DIR);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if (pkg != null) intent.setPackage(pkg);
+                startActivity(intent);
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        // Fallback: try opening file parent directory via generic resource/folder
+        try {
+            File parent = new File(filePath).getParentFile();
+            if (parent != null) {
+                Intent fallback = new Intent(Intent.ACTION_VIEW);
+                fallback.setDataAndType(Uri.fromFile(parent), "resource/folder");
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(fallback);
+                return;
+            }
+        } catch (Exception ignored) {
+        }
+        copy("原录音位置", filePath);
+        Toast.makeText(this, "未找到可用的文件管理器入口，已复制原录音路径", Toast.LENGTH_LONG).show();
+    }
+
     private void showFileLocations(Bundle row) {
         final String source = row.getString("path", "");
         final String transcript = row.getString("transcriptPath", "");
-        ArrayList<String> options = new ArrayList<>();
+        final boolean canLocate = publicRelativeDir(source) != null;
+        final ArrayList<String> options = new ArrayList<>();
+        final ArrayList<Runnable> actions = new ArrayList<>();
+        if (canLocate) {
+            options.add("在文件管理器中定位原录音目录");
+            actions.add(() -> openInFileManager(source));
+        }
         options.add("复制原录音位置");
-        if (!transcript.trim().isEmpty()) options.add("复制转写文件位置");
+        actions.add(() -> copy("原录音位置", source));
+        if (!transcript.trim().isEmpty()) {
+            options.add("复制转写文件位置");
+            actions.add(() -> copy("转写文件位置", transcript));
+        }
         StringBuilder message = new StringBuilder("原录音\n").append(source);
-        if (!transcript.trim().isEmpty()) message.append("\n\n转写文件\n").append(transcript);
+        if (!transcript.trim().isEmpty()) message.append("\n\n转写文件（应用私有目录）\n").append(transcript);
         else message.append("\n\n转写文件\n尚未生成");
-        message.append("\n\nAI 摘要由录音机本地数据库保存，没有单独文件；可点‘查看摘要’打开原应用页面。");
+        message.append("\n\nAI 摘要由录音机本地数据库保存，没有单独文件；可点‘结果详情’打开原应用页面。");
         new AlertDialog.Builder(this).setTitle("文件位置")
                 .setMessage(message).setItems(options.toArray(new String[0]), (d, which) -> {
-                    if (which == 0) copy("原录音位置", source); else copy("转写文件位置", transcript);
+                    if (which >= 0 && which < actions.size()) actions.get(which).run();
                 }).setNegativeButton("关闭", null).show();
     }
 
@@ -1113,6 +1205,23 @@ public final class SettingsActivity extends Activity {
         sLp.setMargins(dp(8), 0, 0, 0);
         badgesRow.addView(sBadge, sLp);
         card.addView(badgesRow);
+
+        // Row 3.5: Inline Failure Reason Banner (visible directly without opening secondary dialog)
+        String failureReason = inlineFailureReason(b);
+        if (!failureReason.isEmpty()) {
+            TextView reasonView = new TextView(this);
+            reasonView.setText(failureReason);
+            reasonView.setTextSize(12);
+            reasonView.setTextColor(COLOR_ERROR_TEXT);
+            reasonView.setBackground(cardDrawable(COLOR_ERROR_BG, 0, 0, 8));
+            reasonView.setPadding(dp(10), dp(6), dp(10), dp(6));
+            reasonView.setMaxLines(3);
+            reasonView.setEllipsize(TextUtils.TruncateAt.END);
+            reasonView.setOnClickListener(v -> showResults(b));
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rLp.setMargins(0, 0, 0, dp(8));
+            card.addView(reasonView, rLp);
+        }
 
         // Row 4: Action Buttons
         LinearLayout actions = new LinearLayout(this);
