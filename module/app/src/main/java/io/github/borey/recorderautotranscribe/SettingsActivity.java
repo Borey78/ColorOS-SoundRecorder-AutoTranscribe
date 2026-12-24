@@ -46,6 +46,8 @@ public final class SettingsActivity extends Activity {
 
     private TextView statusDot, statusSub;
     private TextView metricTotal, metricTranscribed, metricSummarized, metricUnfinished, metricFooter, metricBadge;
+    private TextView progressPct;
+    private View progressFill, progressRest;
     private TextView filterSummary, emptyState;
     private TextView aboutDiag, aboutWatchdog;
     private Button scan, restartBtn, clearFilters, resetQuarantine;
@@ -685,6 +687,38 @@ public final class SettingsActivity extends Activity {
         grid2.addView(cellUnfin, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         card.addView(grid2);
 
+        // Subtle Transcription Progress Bar (excludes failed/quarantined transcriptions & ignores summaries)
+        LinearLayout progHead = new LinearLayout(this);
+        progHead.setOrientation(LinearLayout.HORIZONTAL);
+        progHead.setGravity(Gravity.CENTER_VERTICAL);
+        progHead.setPadding(0, dp(2), 0, dp(5));
+
+        TextView progLabel = new TextView(this);
+        progLabel.setText("转写进度");
+        progLabel.setTextSize(11);
+        progLabel.setTextColor(COLOR_SECONDARY_TEXT);
+        progHead.addView(progLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        progressPct = new TextView(this);
+        progressPct.setText("—");
+        progressPct.setTextSize(11);
+        progressPct.setTextColor(COLOR_SECONDARY_TEXT);
+        progressPct.setTypeface(Typeface.DEFAULT_BOLD);
+        progHead.addView(progressPct);
+        card.addView(progHead);
+
+        LinearLayout progTrack = new LinearLayout(this);
+        progTrack.setOrientation(LinearLayout.HORIZONTAL);
+        progTrack.setBackground(cardDrawable(COLOR_PILL_NEUTRAL, 0, 0, 3));
+        progressFill = new View(this);
+        progressFill.setBackground(cardDrawable(COLOR_ACCENT, 0, 0, 3));
+        progressRest = new View(this);
+        progTrack.addView(progressFill, new LinearLayout.LayoutParams(0, dp(4), 0f));
+        progTrack.addView(progressRest, new LinearLayout.LayoutParams(0, dp(4), 1000f));
+        LinearLayout.LayoutParams ptLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
+        ptLp.setMargins(0, 0, 0, dp(8));
+        card.addView(progTrack, ptLp);
+
         card.addView(divider());
 
         metricFooter = new TextView(this);
@@ -695,6 +729,57 @@ public final class SettingsActivity extends Activity {
         card.addView(metricFooter);
 
         return card;
+    }
+
+    private void updateTranscriptionProgress(int shownTotal, int transcribed, int quarantined) {
+        if (progressPct == null || progressFill == null || progressRest == null) return;
+        int done = 0;
+        int eligible = 0;
+        int excluded = 0;
+        if (!all.isEmpty()) {
+            for (Bundle row : all) {
+                if (row.getBoolean("complete")) {
+                    done++;
+                    eligible++;
+                } else if (row.getBoolean("quarantined1008")
+                        || failed(row.getString("transcription", ""))
+                        || !row.getString("error", "").trim().isEmpty()) {
+                    excluded++;
+                } else {
+                    eligible++;
+                }
+            }
+        } else {
+            excluded = Math.max(0, quarantined);
+            eligible = Math.max(transcribed, Math.max(0, shownTotal - excluded));
+            done = Math.min(transcribed, eligible);
+        }
+
+        if (eligible == 0 && shownTotal == 0) {
+            progressPct.setText("—");
+            progressPct.setTextColor(COLOR_SECONDARY_TEXT);
+            progressFill.setLayoutParams(new LinearLayout.LayoutParams(0, dp(4), 0f));
+            progressRest.setLayoutParams(new LinearLayout.LayoutParams(0, dp(4), 1000f));
+            return;
+        }
+
+        boolean allDone = eligible == 0 || done >= eligible;
+        double pct = allDone ? 100.0 : (done * 100.0 / eligible);
+        int fillWeight = allDone ? 1000 : Math.max(done > 0 ? 12 : 0, (int) Math.round(pct * 10.0));
+        int restWeight = Math.max(0, 1000 - fillWeight);
+
+        if (allDone) {
+            progressPct.setText(excluded > 0 ? "100% · 已完成（不含 " + excluded + " 失败）" : "100% · 已完成");
+            progressPct.setTextColor(COLOR_SUCCESS_TEXT);
+            progressFill.setBackground(cardDrawable(COLOR_SUCCESS_TEXT, 0, 0, 3));
+        } else {
+            String base = String.format(Locale.ROOT, "%.1f%% · %d/%d", pct, done, eligible);
+            progressPct.setText(excluded > 0 ? base + "（不含 " + excluded + " 失败）" : base);
+            progressPct.setTextColor(COLOR_PRIMARY_TEXT);
+            progressFill.setBackground(cardDrawable(COLOR_ACCENT, 0, 0, 3));
+        }
+        progressFill.setLayoutParams(new LinearLayout.LayoutParams(0, dp(4), (float) fillWeight));
+        progressRest.setLayoutParams(new LinearLayout.LayoutParams(0, dp(4), (float) restWeight));
     }
 
     private LinearLayout metricCell(String label, int numColor) {
@@ -1348,6 +1433,7 @@ public final class SettingsActivity extends Activity {
                     } else if (stalenessChanged) {
                         notifyDataChanged();
                     }
+                    updateTranscriptionProgress(shownTotal, transcribed, quarantined);
                     handler.removeCallbacks(refresh);
                     handler.postDelayed(refresh, 3000);
                 });
