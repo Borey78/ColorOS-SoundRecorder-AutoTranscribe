@@ -42,7 +42,7 @@ public final class SettingsActivity extends Activity {
     private TextView statusDot, statusSub;
     private TextView metricTotal, metricTranscribed, metricSummarized, metricUnfinished, metricFooter, metricBadge;
     private TextView filterSummary, emptyState;
-    private Button scan, clearFilters;
+    private Button scan, clearFilters, resetQuarantine;
     private Switch enabled, summary, conditions;
     private EditText search;
     private TextView[] filterSegments;
@@ -205,6 +205,24 @@ public final class SettingsActivity extends Activity {
         scan.setBackground(rippleDrawable(COLOR_ACCENT, COLOR_ACCENT_PRESSED, 0, 12));
         scan.setOnClickListener(v -> request("scan", 0));
         statusCard.addView(scan, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+
+        resetQuarantine = new Button(this);
+        resetQuarantine.setText("↻ 重置 1008 隔离队列");
+        resetQuarantine.setAllCaps(false);
+        resetQuarantine.setTextColor(COLOR_WARNING_TEXT);
+        resetQuarantine.setTextSize(13);
+        resetQuarantine.setMinHeight(dp(40));
+        resetQuarantine.setBackground(rippleDrawable(COLOR_WARNING_BG, COLOR_CARD_STROKE, COLOR_WARNING_TEXT, 12));
+        resetQuarantine.setVisibility(View.GONE);
+        resetQuarantine.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("重置 1008 隔离队列")
+                .setMessage("将清除所有被 ColorOS 拒绝（code=1008）的隔离标记，重新允许自动重试。确定继续？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确认重置", (d, w) -> request("reset_quarantine_1008", 0))
+                .show());
+        LinearLayout.LayoutParams rqLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        rqLp.setMargins(0, dp(8), 0, 0);
+        statusCard.addView(resetQuarantine, rqLp);
         header.addView(statusCard);
 
         // 3. Grouped Settings Card
@@ -643,6 +661,7 @@ public final class SettingsActivity extends Activity {
     private String transcriptionLabel(Bundle row) {
         String state = row.getString("transcription", "状态未知");
         if (row.getBoolean("complete")) return "● 转写完成";
+        if (row.getBoolean("quarantined1008")) return "● 已隔离(1008)";
         if (failed(state) || !row.getString("error", "").trim().isEmpty()) return "● 转写失败";
         if (waiting(state)) return "● 转写排队中";
         if (row.getBoolean("active")) return "● 转写进行中";
@@ -914,6 +933,7 @@ public final class SettingsActivity extends Activity {
                     int summarized = stale ? status.getInt("cached_summarized") : status.getInt("summarized");
                     int skipped = stale ? status.getInt("cached_skipped") : status.getInt("skipped");
                     int unfinished = stale ? status.getInt("cached_unfinished") : status.getInt("unfinished");
+                    int quarantined = stale ? status.getInt("cached_quarantined") : status.getInt("quarantined");
                     int running = stale ? status.getInt("cached_running") : status.getInt("running");
                     int summaries = stale ? status.getInt("cached_summaries") : status.getInt("summaries");
 
@@ -922,7 +942,11 @@ public final class SettingsActivity extends Activity {
                     if (metricSummarized != null) metricSummarized.setText(String.valueOf(summarized));
                     if (metricUnfinished != null) metricUnfinished.setText(String.valueOf(unfinished));
                     if (metricFooter != null) {
-                        metricFooter.setText("并发负载：转写 " + running + " / 3   ·   摘要 " + summaries + " / 1   ·   短文本跳过 " + skipped);
+                        metricFooter.setText("并发负载：转写 " + running + " / 3   ·   摘要 " + summaries + " / 1   ·   短文本跳过 " + skipped + "   ·   1008隔离 " + quarantined);
+                    }
+                    if (resetQuarantine != null) {
+                        resetQuarantine.setVisibility(quarantined > 0 ? View.VISIBLE : View.GONE);
+                        resetQuarantine.setText("↻ 重置 1008 隔离队列（" + quarantined + " 条）");
                     }
                     if (metricBadge != null) {
                         metricBadge.setText(stale ? "上次快照" : "实时数据");

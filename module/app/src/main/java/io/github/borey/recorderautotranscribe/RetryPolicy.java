@@ -15,6 +15,7 @@ import java.util.Locale;
  */
 final class RetryPolicy {
     static final int DEFAULT_MAX_ATTEMPTS = 5;
+    static final int QUARANTINE_1008_THRESHOLD = 3;
     static final long DEFAULT_INITIAL_BACKOFF_MILLIS = 30_000L;
     static final long DEFAULT_MAX_BACKOFF_MILLIS = 60 * 60_000L;
     static final long SLOW_RETRY_DELAY_MILLIS = 24 * 60 * 60_000L;
@@ -36,6 +37,8 @@ final class RetryPolicy {
         UNSUPPORTED_DURATION(true),
         FILE_TOO_LARGE(true),
         SUMMARY_NOT_RETRYABLE(true),
+        QUARANTINED_1008(true),
+        CODE_1008(false),
         NO_NETWORK(false),
         TIMEOUT(false),
         UNKNOWN_TEMPORARY(false);
@@ -107,6 +110,9 @@ final class RetryPolicy {
         int attempts = state.attemptCount();
         if (attempts == 0) attempts = 1;
         if (kind.isTerminal()) return new State(attempts, 0L, kind, false);
+        if (kind == ErrorKind.CODE_1008 && attempts >= QUARANTINE_1008_THRESHOLD) {
+            return new State(attempts, 0L, ErrorKind.QUARANTINED_1008, false);
+        }
         long delay = computeDelay(attempts);
         return new State(attempts, saturatingAdd(nowMillis, delay), kind, false);
     }
@@ -156,6 +162,7 @@ final class RetryPolicy {
             return ErrorKind.UNSUPPORTED_DURATION;
         }
         if (hasCode(uploadCode, convertCode, 5003)) return ErrorKind.FILE_TOO_LARGE;
+        if (hasCode(uploadCode, convertCode, 1008)) return ErrorKind.CODE_1008;
         if (hasCode(uploadCode, convertCode, 4001) || contains(detail, "network") || contains(detail, "网络")) {
             return ErrorKind.NO_NETWORK;
         }

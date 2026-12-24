@@ -250,6 +250,13 @@ final class RecorderBridge {
         try {
             long id=((Number)invoke(controller,"getMediaId")).longValue();
             attempts.edit().putInt("code"+id,code).apply();
+            if (code == 1008) {
+                submitted.remove(id);
+                RetryPolicy.State next = failAttempt("t", id, RetryPolicy.ErrorKind.CODE_1008, System.currentTimeMillis());
+                if (next.lastError() == RetryPolicy.ErrorKind.QUARANTINED_1008) {
+                    XposedBridge.log("RecorderAutoTranscribe: quarantined code=1008 id=" + id + " attempts=" + next.attemptCount());
+                }
+            }
         } catch(Exception e) { report(e); }
     }
     void summarySaved(Object entity) {
@@ -401,7 +408,7 @@ final class RecorderBridge {
         return delay==Long.MAX_VALUE?0L:Math.min(delay,RETRY_SCAN_CEILING_MILLIS);
     }
     private static boolean hasNativeFailure(int upload,int convert) {
-        return upload==4001 || upload>=5000 || convert==2003 || convert==2005 || convert==2006 || convert>=6000;
+        return upload==1008 || convert==1008 || upload==4001 || upload>=5000 || convert==2003 || convert==2005 || convert==2006 || convert>=6000;
     }
     private RetryPolicy.State reconcileRetry(String kind,long id,boolean done,boolean active,
                                              int upload,int convert,long now,long graceMillis) {
@@ -423,11 +430,15 @@ final class RecorderBridge {
             if(state.lastError()==RetryPolicy.ErrorKind.FILE_TOO_LARGE)return "文件过大，已停止自动重试";
             if(state.lastError()==RetryPolicy.ErrorKind.SUMMARY_NOT_RETRYABLE)
                 return "原录音机不允许重试此摘要错误，已停止自动提交";
+            if(state.lastError()==RetryPolicy.ErrorKind.QUARANTINED_1008)
+                return "ColorOS 拒绝转写（code=1008），已自动隔离";
         }
         if(decision==RetryPolicy.Decision.BACKING_OFF) {
             long remaining=Math.max(0L,retryPolicy.nextEligibleAtMillis(state)-now);
             long minutes=Math.max(1L,remaining/60_000L+(remaining%60_000L>0?1:0));
             String wait=minutes>=60?((minutes+59)/60)+" 小时":minutes+" 分钟";
+            if(state.lastError()==RetryPolicy.ErrorKind.CODE_1008)
+                return "code=1008 退避中，将在约 "+wait+" 后重试（第 "+state.attemptCount()+"/"+RetryPolicy.QUARANTINE_1008_THRESHOLD+" 次）";
             return "将在约 "+wait+" 后自动重试（已尝试 "+state.attemptCount()+" 次）";
         }
         if(decision==RetryPolicy.Decision.IN_FLIGHT)return "已提交，等待原应用确认";
@@ -759,6 +770,8 @@ final class RecorderBridge {
                     clearRetryState("s",id);
                     attempts.edit().remove("summaryError"+id).remove("summarySkip"+id).apply();
                     summarySubmitted.remove(id);summaryConfirmed.remove(id);
+                } else if ("reset_quarantine_1008".equals(op)) {
+                    resetQuarantine1008();
                 } else if ("retry".equals(op)) {
                     if(!taskMap().containsKey(id)&&!summaryActive().contains(id)) {
                         long commandNow=System.currentTimeMillis();
@@ -891,7 +904,8 @@ final class RecorderBridge {
             boolean moreWork=false;
             boolean summaryWorkWaitingForInitialization=false;
             boolean summaryNeedsDecision=false;
-            int transcribedRows=0, summarizedRows=0, skippedRows=0, unfinishedRows=0;
+            int transcribedRows=0, summarizedRows=0, skippedRows=0, unfinishedRows=0, quarantinedRows=0;
+            ArrayList<Long> quarantined1008Ids = new ArrayList<>();
             String selection = "_size > 0 AND is_pending = 0 AND is_trashed = 0 AND (_data LIKE '%/Recordings/%' OR _data LIKE '%/Music/%')";
             try (Cursor cursor = context.getContentResolver().query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                     new String[]{"_id","_display_name","_data","duration","date_added","_size","date_modified"}, selection,
@@ -1084,8 +1098,14 @@ final class RecorderBridge {
                         row.putString("transcription",textState); row.putString("summary",summaryState);
                         row.putBoolean("complete",complete); row.putBoolean("summaryDone",summaryDone); row.putBoolean("summarySkipped",summarySkipped);
                         row.putBoolean("summaryNeedsConfirmation",summaryNeedsConfirmation);
+                        boolean isQuarantined1008 = !complete && transcriptionRetry.lastError() == RetryPolicy.ErrorKind.QUARANTINED_1008;
+                        row.putBoolean("quarantined1008", isQuarantined1008);
+                        if (isQuarantined1008) {
+                            quarantinedRows++;
+                            quarantined1008Ids.add(id);
+                        }
                         row.putBoolean("active",active||summaryBusy||settling||summarySettling);
-                        boolean transcriptionManual=transcriptionDecision==RetryPolicy.Decision.BACKING_OFF;
+                        boolean transcriptionManual=transcriptionDecision==RetryPolicy.Decision.BACKING_OFF || isQuarantined1008;
                         boolean summaryManual=summaryDecision==RetryPolicy.Decision.BACKING_OFF;
                         row.putBoolean("retry",!active&&!summaryBusy&&(transcriptionManual||summaryManual));
                         if(TaskPolicy.isDoneSatisfied(complete, summaryDone, summarySkipped, settings.aiSummaryEnabled) && !active && !summaryBusy)
@@ -1144,6 +1164,10 @@ final class RecorderBridge {
             status.putInt("running",running.size()); status.putInt("summaries",nativeSummaries.size());
             status.putInt("transcribed",transcribedRows); status.putInt("summarized",summarizedRows);
             status.putInt("skipped",skippedRows); status.putInt("unfinished",unfinishedRows);
+            status.putInt("quarantined",quarantinedRows);
+            Collections.sort(quarantined1008Ids);
+            status.putString("quarantined1008Ids", joinIds(quarantined1008Ids));
+            writeQuarantineJson(quarantined1008Ids, now);
             status.putString("version",BuildConfig.VERSION_NAME);
             status.putBoolean("scheduleOk",periodicScheduled);status.putString("schedule",scheduleStatus);
             long scanCompletedAt=System.currentTimeMillis();
@@ -1285,6 +1309,63 @@ final class RecorderBridge {
                     str(record,"getCallerName"),str(record,"getData"),textPath,false);
         }
     }
+    private void resetQuarantine1008() {
+        SharedPreferences.Editor edit = attempts.edit();
+        int cleared = 0;
+        for (Map.Entry<String, ?> entry : attempts.getAll().entrySet()) {
+            String key = entry.getKey();
+            if (key.startsWith("code") && Integer.valueOf(1008).equals(entry.getValue())) {
+                String idPart = key.substring(4);
+                try {
+                    long id = Long.parseLong(idPart);
+                    edit.remove(key).remove(retryKey("t", id)).remove(retryTimeKey("t", id));
+                    submitted.remove(id);
+                    cleared++;
+                } catch (NumberFormatException ignored) { }
+            } else if (key.startsWith("retry.t.") && entry.getValue() instanceof String) {
+                RetryPolicy.State st = RetryPolicy.State.fromPreferenceValue((String) entry.getValue());
+                if (st.lastError() == RetryPolicy.ErrorKind.QUARANTINED_1008
+                        || st.lastError() == RetryPolicy.ErrorKind.CODE_1008) {
+                    try {
+                        long id = Long.parseLong(key.substring("retry.t.".length()));
+                        edit.remove(key).remove(retryTimeKey("t", id)).remove("code" + id);
+                        submitted.remove(id);
+                        cleared++;
+                    } catch (NumberFormatException ignored) { }
+                }
+            }
+        }
+        edit.commit();
+        XposedBridge.log("RecorderAutoTranscribe: reset code=1008 quarantine cleared=" + cleared);
+    }
+
+    private static String joinIds(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < ids.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(ids.get(i));
+        }
+        return sb.toString();
+    }
+
+    private void writeQuarantineJson(List<Long> ids, long updatedAt) {
+        try {
+            File dir = context.getFilesDir();
+            if (dir == null) return;
+            File tmp = new File(dir, "quarantine_1008.json.tmp");
+            File target = new File(dir, "quarantine_1008.json");
+            StringBuilder json = new StringBuilder();
+            json.append("{\"updatedAt\":").append(updatedAt)
+                    .append(",\"code\":1008,\"count\":").append(ids.size())
+                    .append(",\"recordIds\":[").append(joinIds(ids)).append("]}");
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
+                fos.write(json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            if (!tmp.renameTo(target)) tmp.delete();
+        } catch (Throwable ignored) { }
+    }
+
     private String errorText(Throwable e) {
         while(e.getCause()!=null) e=e.getCause();
         return e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage());

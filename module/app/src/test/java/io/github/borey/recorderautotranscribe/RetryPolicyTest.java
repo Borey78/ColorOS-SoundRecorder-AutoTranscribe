@@ -7,6 +7,35 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 public class RetryPolicyTest {
+    @Test public void code1008BacksOffThenQuarantinesAtThreshold() {
+        RetryPolicy policy = new RetryPolicy();
+        RetryPolicy.State state = RetryPolicy.State.initial();
+        long now = 1_000L;
+
+        assertEquals(RetryPolicy.ErrorKind.CODE_1008, RetryPolicy.classify(0, 1008, null));
+        assertFalse(RetryPolicy.ErrorKind.CODE_1008.isTerminal());
+        assertTrue(RetryPolicy.ErrorKind.QUARANTINED_1008.isTerminal());
+
+        // Attempt 1 -> 30s backoff
+        state = policy.beginAttempt(state, now);
+        state = policy.afterFailure(state, RetryPolicy.ErrorKind.CODE_1008, now);
+        assertEquals(RetryPolicy.Decision.BACKING_OFF, policy.decision(state, now + 1L));
+        now = state.nextEligibleAtMillis();
+
+        // Attempt 2 -> 60s backoff
+        state = policy.beginAttempt(state, now);
+        state = policy.afterFailure(state, RetryPolicy.ErrorKind.CODE_1008, now);
+        assertEquals(RetryPolicy.Decision.BACKING_OFF, policy.decision(state, now + 1L));
+        now = state.nextEligibleAtMillis();
+
+        // Attempt 3 -> auto-quarantined (TERMINAL)
+        state = policy.beginAttempt(state, now);
+        state = policy.afterFailure(state, RetryPolicy.ErrorKind.CODE_1008, now);
+        assertEquals(RetryPolicy.ErrorKind.QUARANTINED_1008, state.lastError());
+        assertTrue(state.isTerminal());
+        assertEquals(RetryPolicy.Decision.TERMINAL, policy.decision(state, Long.MAX_VALUE));
+    }
+
     @Test public void shortTextIsTerminalAndNeverGetsAnotherAutomaticAttempt() {
         RetryPolicy policy = new RetryPolicy(3, 1_000L, 8_000L);
         RetryPolicy.State started = policy.beginAttempt(RetryPolicy.State.initial(), 100L);
