@@ -11,6 +11,8 @@ import android.net.Uri;
 import android.os.*;
 import android.provider.DocumentsContract;
 import android.text.*;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.*;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
@@ -46,6 +48,8 @@ public final class SettingsActivity extends Activity {
 
     private TextView statusDot, statusSub;
     private TextView metricTotal, metricTranscribed, metricSummarized, metricUnfinished, metricFooter, metricBadge;
+    private TextView metricTranscribedDelta, metricSummarizedDelta;
+    private int baseTranscribed = -1, baseSummarized = -1, lastLiveTranscribed = -1, lastLiveSummarized = -1;
     private TextView progressPct;
     private View progressFill, progressRest;
     private TextView filterSummary, emptyState;
@@ -666,11 +670,15 @@ public final class SettingsActivity extends Activity {
         grid1.setPadding(0, dp(12), 0, dp(4));
 
         LinearLayout cellTotal = metricCell("全部录音", COLOR_PRIMARY_TEXT);
-        metricTotal = (TextView) cellTotal.getChildAt(0);
+        metricTotal = (TextView) ((LinearLayout) cellTotal.getChildAt(0)).getChildAt(0);
         grid1.addView(cellTotal, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         LinearLayout cellTrans = metricCell("已转写", COLOR_SUCCESS_TEXT);
-        metricTranscribed = (TextView) cellTrans.getChildAt(0);
+        LinearLayout transNumRow = (LinearLayout) cellTrans.getChildAt(0);
+        metricTranscribed = (TextView) transNumRow.getChildAt(0);
+        metricTranscribedDelta = (TextView) transNumRow.getChildAt(1);
+        metricTranscribedDelta.setTextColor(COLOR_SUCCESS_TEXT);
+        metricTranscribedDelta.setBackground(cardDrawable(COLOR_SUCCESS_BG, 0, 0, 6));
         grid1.addView(cellTrans, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         card.addView(grid1);
 
@@ -679,11 +687,15 @@ public final class SettingsActivity extends Activity {
         grid2.setPadding(0, dp(4), 0, dp(8));
 
         LinearLayout cellSumm = metricCell("已摘要", COLOR_ACCENT);
-        metricSummarized = (TextView) cellSumm.getChildAt(0);
+        LinearLayout summNumRow = (LinearLayout) cellSumm.getChildAt(0);
+        metricSummarized = (TextView) summNumRow.getChildAt(0);
+        metricSummarizedDelta = (TextView) summNumRow.getChildAt(1);
+        metricSummarizedDelta.setTextColor(COLOR_ACCENT);
+        metricSummarizedDelta.setBackground(cardDrawable(COLOR_PILL_NEUTRAL, 0, 0, 6));
         grid2.addView(cellSumm, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         LinearLayout cellUnfin = metricCell("待处理", COLOR_WARNING_TEXT);
-        metricUnfinished = (TextView) cellUnfin.getChildAt(0);
+        metricUnfinished = (TextView) ((LinearLayout) cellUnfin.getChildAt(0)).getChildAt(0);
         grid2.addView(cellUnfin, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         card.addView(grid2);
 
@@ -784,12 +796,28 @@ public final class SettingsActivity extends Activity {
 
     private LinearLayout metricCell(String label, int numColor) {
         LinearLayout cell = column();
+        LinearLayout numRow = new LinearLayout(this);
+        numRow.setOrientation(LinearLayout.HORIZONTAL);
+        numRow.setGravity(Gravity.CENTER_VERTICAL);
+
         TextView num = new TextView(this);
         num.setText("-");
         num.setTextSize(22);
         num.setTextColor(numColor);
         num.setTypeface(Typeface.DEFAULT_BOLD);
-        cell.addView(num);
+        numRow.addView(num);
+
+        TextView delta = new TextView(this);
+        delta.setText("");
+        delta.setTextSize(11);
+        delta.setTypeface(Typeface.DEFAULT_BOLD);
+        delta.setPadding(dp(6), dp(1), dp(6), dp(1));
+        delta.setVisibility(View.GONE);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.setMargins(dp(6), 0, 0, 0);
+        numRow.addView(delta, dLp);
+
+        cell.addView(numRow);
 
         TextView lbl = new TextView(this);
         lbl.setText(label);
@@ -798,6 +826,26 @@ public final class SettingsActivity extends Activity {
         lbl.setPadding(0, dp(2), 0, 0);
         cell.addView(lbl);
         return cell;
+    }
+
+    private void appendColoredSegment(SpannableStringBuilder sb, String text, int color, boolean bold) {
+        int start = sb.length();
+        sb.append(text);
+        int end = sb.length();
+        sb.setSpan(new ForegroundColorSpan(color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (bold) sb.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    private CharSequence buildColoredFooter(int running, int summaries, int skipped, int quarantined) {
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        appendColoredSegment(sb, "● 转写 " + running + "/3", running > 0 ? COLOR_SUCCESS_TEXT : COLOR_SECONDARY_TEXT, running > 0);
+        appendColoredSegment(sb, "   ·   ", COLOR_DIVIDER, false);
+        appendColoredSegment(sb, "● 摘要 " + summaries + "/1", summaries > 0 ? COLOR_ACCENT : COLOR_SECONDARY_TEXT, summaries > 0);
+        appendColoredSegment(sb, "   ·   ", COLOR_DIVIDER, false);
+        appendColoredSegment(sb, "跳过 " + skipped, COLOR_SECONDARY_TEXT, false);
+        appendColoredSegment(sb, "   ·   ", COLOR_DIVIDER, false);
+        appendColoredSegment(sb, "隔离 " + quarantined, quarantined > 0 ? COLOR_ERROR_TEXT : COLOR_SECONDARY_TEXT, quarantined > 0);
+        return sb;
     }
 
     private View buildSearchBar() {
@@ -1030,11 +1078,33 @@ public final class SettingsActivity extends Activity {
         return containsAny(state, "等待", "排队", "待生成", "待转写", "已提交", "处理中", "转写中", "生成中");
     }
 
+    private String extractErrorCode(String... texts) {
+        for (String text : texts) {
+            if (text == null || text.isEmpty()) continue;
+            int run = 0, start = -1;
+            for (int i = 0; i <= text.length(); i++) {
+                char c = i < text.length() ? text.charAt(i) : 0;
+                if (c >= '0' && c <= '9') {
+                    if (run == 0) start = i;
+                    run++;
+                } else {
+                    if (run >= 4 && run <= 6) return text.substring(start, start + run);
+                    run = 0;
+                }
+            }
+        }
+        return "";
+    }
+
     private String transcriptionLabel(Bundle row) {
         String state = row.getString("transcription", "状态未知");
         if (row.getBoolean("complete")) return "● 转写完成";
-        if (row.getBoolean("quarantined1008")) return "● 已隔离(1008)";
-        if (failed(state) || !row.getString("error", "").trim().isEmpty()) return "● 转写失败";
+        if (row.getBoolean("quarantined1008")) return "● 已隔离 1008";
+        String error = row.getString("error", "").trim();
+        if (failed(state) || !error.isEmpty()) {
+            String code = extractErrorCode(error, state);
+            return code.isEmpty() ? "● 转写失败" : "● 转写失败 " + code;
+        }
         if (waiting(state)) return "● 转写排队中";
         if (row.getBoolean("active")) return "● 转写进行中";
         return row.getBoolean("retry") ? "● 转写待重试" : "● " + state;
@@ -1058,9 +1128,12 @@ public final class SettingsActivity extends Activity {
 
     private String summaryLabel(Bundle row) {
         String state = row.getString("summary", "状态未知");
-        if (shortText(row)) return "○ 摘要已跳过(<100字)";
+        if (shortText(row)) return "○ 摘要跳过(<100字)";
         if (row.getBoolean("summaryDone")) return "● 摘要完成";
-        if (failed(state)) return "● 摘要失败";
+        if (failed(state)) {
+            String code = extractErrorCode(state);
+            return code.isEmpty() ? "● 摘要失败" : "● 摘要失败 " + code;
+        }
         if (waiting(state)) return "● 摘要排队中";
         if (row.getBoolean("active")) return "● 摘要生成中";
         return "○ " + state;
@@ -1413,8 +1486,36 @@ public final class SettingsActivity extends Activity {
                     if (metricTranscribed != null) metricTranscribed.setText(String.valueOf(transcribed));
                     if (metricSummarized != null) metricSummarized.setText(String.valueOf(summarized));
                     if (metricUnfinished != null) metricUnfinished.setText(String.valueOf(unfinished));
+
+                    if (transcribed >= 0 && shownTotal > 0) {
+                        if (baseTranscribed < 0) baseTranscribed = transcribed;
+                        lastLiveTranscribed = transcribed;
+                        int td = transcribed - baseTranscribed;
+                        if (metricTranscribedDelta != null) {
+                            if (td > 0) {
+                                metricTranscribedDelta.setText("+" + td);
+                                metricTranscribedDelta.setVisibility(View.VISIBLE);
+                            } else {
+                                metricTranscribedDelta.setVisibility(View.GONE);
+                            }
+                        }
+                    }
+                    if (summarized >= 0 && shownTotal > 0) {
+                        if (baseSummarized < 0) baseSummarized = summarized;
+                        lastLiveSummarized = summarized;
+                        int sd = summarized - baseSummarized;
+                        if (metricSummarizedDelta != null) {
+                            if (sd > 0) {
+                                metricSummarizedDelta.setText("+" + sd);
+                                metricSummarizedDelta.setVisibility(View.VISIBLE);
+                            } else {
+                                metricSummarizedDelta.setVisibility(View.GONE);
+                            }
+                        }
+                    }
+
                     if (metricFooter != null) {
-                        metricFooter.setText("转写 " + running + "/3  ·  摘要 " + summaries + "/1  ·  跳过 " + skipped + "  ·  隔离 " + quarantined);
+                        metricFooter.setText(buildColoredFooter(running, summaries, skipped, quarantined));
                     }
                     if (resetQuarantine != null) {
                         resetQuarantine.setText("↻ 重置 1008 隔离队列（" + quarantined + " 条）");
@@ -1591,23 +1692,6 @@ public final class SettingsActivity extends Activity {
         badgesRow.addView(sBadge, sLp);
         card.addView(badgesRow);
 
-        // Row 3.5: Inline Failure Reason Banner (visible directly without opening secondary dialog)
-        String failureReason = inlineFailureReason(b);
-        if (!failureReason.isEmpty()) {
-            TextView reasonView = new TextView(this);
-            reasonView.setText(failureReason);
-            reasonView.setTextSize(12);
-            reasonView.setTextColor(COLOR_ERROR_TEXT);
-            reasonView.setBackground(cardDrawable(COLOR_ERROR_BG, 0, 0, 8));
-            reasonView.setPadding(dp(10), dp(6), dp(10), dp(6));
-            reasonView.setMaxLines(3);
-            reasonView.setEllipsize(TextUtils.TruncateAt.END);
-            reasonView.setOnClickListener(v -> showResults(b));
-            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rLp.setMargins(0, 0, 0, dp(8));
-            card.addView(reasonView, rLp);
-        }
-
         // Row 4: Action Buttons
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -1667,12 +1751,21 @@ public final class SettingsActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        SharedPreferences sp = getSharedPreferences("ui_stats", MODE_PRIVATE);
+        baseTranscribed = sp.getInt("last_seen_transcribed", -1);
+        baseSummarized = sp.getInt("last_seen_summarized", -1);
         resumed = true;
         loadStatus();
     }
 
     @Override protected void onPause() {
         super.onPause();
+        if (lastLiveTranscribed >= 0 || lastLiveSummarized >= 0) {
+            SharedPreferences.Editor ed = getSharedPreferences("ui_stats", MODE_PRIVATE).edit();
+            if (lastLiveTranscribed >= 0) ed.putInt("last_seen_transcribed", lastLiveTranscribed);
+            if (lastLiveSummarized >= 0) ed.putInt("last_seen_summarized", lastLiveSummarized);
+            ed.apply();
+        }
         resumed = false;
         handler.removeCallbacks(refresh);
         handler.removeCallbacks(filterRunnable);

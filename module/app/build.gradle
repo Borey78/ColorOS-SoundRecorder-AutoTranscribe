@@ -8,8 +8,8 @@ android {
         applicationId 'io.github.borey.recorderautotranscribe'
         minSdk 29
         targetSdk 34
-        versionCode 30
-        versionName '1.7.2'
+        versionCode 31
+        versionName '1.7.3'
     }
 
     testOptions { unitTests.returnDefaultValues = true }
