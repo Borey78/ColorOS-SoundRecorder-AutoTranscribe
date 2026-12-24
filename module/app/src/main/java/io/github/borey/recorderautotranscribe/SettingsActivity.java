@@ -42,10 +42,16 @@ public final class SettingsActivity extends Activity {
     private static final int COLOR_ERROR_TEXT = Color.parseColor("#FA5A5A");
     private static final int COLOR_ERROR_BG = Color.parseColor("#381E22");
 
+    private static final String REPO_URL = "https://github.com/Borey78/ColorOS-SoundRecorder-AutoTranscribe";
+
     private TextView statusDot, statusSub;
     private TextView metricTotal, metricTranscribed, metricSummarized, metricUnfinished, metricFooter, metricBadge;
     private TextView filterSummary, emptyState;
-    private Button scan, clearFilters, resetQuarantine;
+    private TextView aboutDiag, aboutWatchdog;
+    private Button scan, restartBtn, clearFilters, resetQuarantine;
+    private TextView tabQueue, tabSettings;
+    private ScrollView settingsScroll;
+    private int activeTab = 0; // 0: 队列, 1: 设置与关于
     private Switch enabled, summary, conditions;
     private EditText search;
     private TextView[] filterSegments;
@@ -131,6 +137,11 @@ public final class SettingsActivity extends Activity {
             getWindow().setNavigationBarContrastEnforced(false);
         }
 
+        LinearLayout root = column();
+        root.setBackgroundColor(COLOR_BG);
+
+        FrameLayout contentFrame = new FrameLayout(this);
+
         list = new ListView(this);
         list.setBackgroundColor(COLOR_BG);
         list.setDivider(new ColorDrawable(Color.TRANSPARENT));
@@ -138,8 +149,30 @@ public final class SettingsActivity extends Activity {
         list.setItemsCanFocus(true);
         list.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         list.setClipToPadding(false);
-        list.setPadding(dp(16), 0, dp(16), dp(16));
-        list.setOnApplyWindowInsetsListener((v, insets) -> {
+        list.setPadding(dp(16), dp(8), dp(16), dp(16));
+
+        settingsScroll = new ScrollView(this);
+        settingsScroll.setBackgroundColor(COLOR_BG);
+        settingsScroll.setClipToPadding(false);
+        settingsScroll.setPadding(dp(16), dp(8), dp(16), dp(24));
+        settingsScroll.setVisibility(View.GONE);
+
+        // Bottom Tab Bar
+        LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
+        bottomBar.setBackgroundColor(COLOR_CARD);
+        bottomBar.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        tabQueue = buildTabButton("队列", 0);
+        tabSettings = buildTabButton("设置与关于", 1);
+        LinearLayout.LayoutParams tLp0 = new LinearLayout.LayoutParams(0, dp(40), 1);
+        tLp0.setMargins(0, 0, dp(6), 0);
+        bottomBar.addView(tabQueue, tLp0);
+        LinearLayout.LayoutParams tLp1 = new LinearLayout.LayoutParams(0, dp(40), 1);
+        tLp1.setMargins(dp(6), 0, 0, 0);
+        bottomBar.addView(tabSettings, tLp1);
+
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
             int topInset, bottomInset, leftInset, rightInset;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 Insets bars = insets.getInsets(
@@ -154,130 +187,109 @@ public final class SettingsActivity extends Activity {
                 leftInset = insets.getSystemWindowInsetLeft();
                 rightInset = insets.getSystemWindowInsetRight();
             }
-            v.setPadding(dp(16) + leftInset, topInset + dp(8), dp(16) + rightInset, dp(16) + bottomInset);
+            list.setPadding(dp(16) + leftInset, topInset + dp(8), dp(16) + rightInset, dp(16));
+            settingsScroll.setPadding(dp(16) + leftInset, topInset + dp(8), dp(16) + rightInset, dp(24));
+            bottomBar.setPadding(dp(12) + leftInset, dp(8), dp(12) + rightInset, dp(8) + bottomInset);
             return insets;
         });
 
         LinearLayout header = column();
-        header.setPadding(0, dp(16), 0, dp(10));
+        header.setPadding(0, dp(8), 0, dp(8));
 
-        // 1. Hero Title & Subtitle
+        // 1. Clean Hero Bar (no small-text bloat)
+        LinearLayout heroRow = new LinearLayout(this);
+        heroRow.setOrientation(LinearLayout.HORIZONTAL);
+        heroRow.setGravity(Gravity.CENTER_VERTICAL);
+        heroRow.setPadding(0, 0, 0, dp(10));
+
         TextView titleView = new TextView(this);
         titleView.setText("录音自动转写");
-        titleView.setTextSize(24);
+        titleView.setTextSize(22);
         titleView.setTextColor(COLOR_PRIMARY_TEXT);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        header.addView(titleView);
+        heroRow.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
-        String recorder;
-        try { recorder = "录音机 v" + getPackageManager().getPackageInfo(MainHook.TARGET, 0).versionName; }
-        catch (Exception e) { recorder = "未检测到录音机"; }
-        TextView subTitleView = new TextView(this);
-        subTitleView.setText("ColorOS 录音后台自动化  ·  模块 v" + BuildConfig.VERSION_NAME + "  ·  " + recorder);
-        subTitleView.setTextSize(13);
-        subTitleView.setTextColor(COLOR_SECONDARY_TEXT);
-        subTitleView.setPadding(0, dp(4), 0, dp(14));
-        header.addView(subTitleView);
+        TextView verPill = statusPill("v" + BuildConfig.VERSION_NAME, COLOR_SECONDARY_TEXT, COLOR_PILL_NEUTRAL);
+        verPill.setOnClickListener(v -> switchTab(1));
+        heroRow.addView(verPill);
+        header.addView(heroRow);
 
-        // 2. Status & Inspection Card
+        // 2. Compact Status & Actions Card
         LinearLayout statusCard = column();
         statusCard.setBackground(cardDrawable(COLOR_CARD, COLOR_CARD_STROKE, 1, 16));
-        statusCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+        statusCard.setPadding(dp(14), dp(12), dp(14), dp(12));
 
         statusDot = new TextView(this);
-        statusDot.setText("● 正在读取模块状态…");
+        statusDot.setText("● 读取状态中…");
         statusDot.setTextSize(14);
         statusDot.setTextColor(COLOR_WARNING_TEXT);
         statusDot.setTypeface(Typeface.DEFAULT_BOLD);
         statusCard.addView(statusDot);
 
         statusSub = new TextView(this);
-        statusSub.setText("正在连接后台服务…");
+        statusSub.setText("正在连接录音机…");
         statusSub.setTextSize(12);
         statusSub.setTextColor(COLOR_SECONDARY_TEXT);
-        statusSub.setPadding(0, dp(6), 0, dp(12));
+        statusSub.setSingleLine(true);
+        statusSub.setEllipsize(TextUtils.TruncateAt.END);
+        statusSub.setPadding(0, dp(4), 0, dp(10));
         statusCard.addView(statusSub);
 
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+
         scan = new Button(this);
-        scan.setText("⟳ 立即检查与处理录音");
+        scan.setText("⟳ 立即扫描");
+        scan.setAllCaps(false);
         scan.setContentDescription("检查新增和待处理录音并刷新状态");
         scan.setTextColor(Color.WHITE);
-        scan.setTextSize(14);
+        scan.setTextSize(13);
         scan.setTypeface(Typeface.DEFAULT_BOLD);
-        scan.setMinHeight(dp(44));
+        scan.setMinHeight(dp(40));
         scan.setBackground(rippleDrawable(COLOR_ACCENT, COLOR_ACCENT_PRESSED, 0, 12));
         scan.setOnClickListener(v -> request("scan", 0));
-        statusCard.addView(scan, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+        LinearLayout.LayoutParams scanLp = new LinearLayout.LayoutParams(0, dp(40), 1.3f);
+        scanLp.setMargins(0, 0, dp(8), 0);
+        actionRow.addView(scan, scanLp);
 
-        resetQuarantine = new Button(this);
-        resetQuarantine.setText("↻ 重置 1008 隔离队列");
-        resetQuarantine.setAllCaps(false);
-        resetQuarantine.setTextColor(COLOR_WARNING_TEXT);
-        resetQuarantine.setTextSize(13);
-        resetQuarantine.setMinHeight(dp(40));
-        resetQuarantine.setBackground(rippleDrawable(COLOR_WARNING_BG, COLOR_CARD_STROKE, COLOR_WARNING_TEXT, 12));
-        resetQuarantine.setVisibility(View.GONE);
-        resetQuarantine.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setTitle("重置 1008 隔离队列")
-                .setMessage("将清除所有被 ColorOS 拒绝（code=1008）的隔离标记，重新允许自动重试。确定继续？")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确认重置", (d, w) -> request("reset_quarantine_1008", 0))
-                .show());
-        LinearLayout.LayoutParams rqLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
-        rqLp.setMargins(0, dp(8), 0, 0);
-        statusCard.addView(resetQuarantine, rqLp);
+        restartBtn = new Button(this);
+        restartBtn.setText("↻ 重启录音机");
+        restartBtn.setAllCaps(false);
+        restartBtn.setContentDescription("重启录音机进程以重新加载模块");
+        restartBtn.setTextColor(COLOR_PRIMARY_TEXT);
+        restartBtn.setTextSize(13);
+        restartBtn.setMinHeight(dp(40));
+        restartBtn.setBackground(rippleDrawable(COLOR_PILL_NEUTRAL, COLOR_CARD_STROKE, COLOR_CARD_STROKE, 12));
+        restartBtn.setOnClickListener(v -> restartRecorderProcess());
+        actionRow.addView(restartBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+
+        statusCard.addView(actionRow);
         header.addView(statusCard);
 
-        // 3. Grouped Settings Card
-        header.addView(sectionHeader("核心设置"));
-        LinearLayout settingsCard = column();
-        settingsCard.setBackground(cardDrawable(COLOR_CARD, COLOR_CARD_STROKE, 1, 16));
-        settingsCard.setPadding(dp(16), dp(6), dp(16), dp(6));
+        // 3. Statistics Dashboard
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mLp.setMargins(0, dp(10), 0, dp(10));
+        header.addView(buildMetricsCard(), mLp);
 
-        ModuleSettings s = ModuleSettings.load(this);
-        enabled = new Switch(this); enabled.setChecked(s.enabled);
-        summary = new Switch(this); summary.setChecked(s.aiSummaryEnabled);
-        conditions = new Switch(this); conditions.setChecked(s.respectRecorderConditions);
-        enabled.setOnCheckedChangeListener((b, v) -> save());
-        summary.setOnCheckedChangeListener((b, v) -> save());
-        conditions.setOnCheckedChangeListener((b, v) -> save());
-
-        settingsCard.addView(settingRow("自动处理录音", "后台自动检查并排队转写新录音", enabled));
-        settingsCard.addView(divider());
-        settingsCard.addView(settingRow("完成转写后生成 AI 摘要", "满足文本长度时自动触发原应用 AI 摘要", summary));
-        settingsCard.addView(divider());
-        settingsCard.addView(settingRow("仅满足原应用条件时处理", "遵循 Wi-Fi、充电与系统空闲限制；关闭则有网即处理", conditions));
-        header.addView(settingsCard);
-
-        TextView scopeHint = new TextView(this);
-        scopeHint.setText("ℹ 需要 Root + LSPosed；作用域勾选录音机和 AI 语音摘记／无障碍助手。");
-        scopeHint.setTextSize(11);
-        scopeHint.setTextColor(COLOR_SECONDARY_TEXT);
-        scopeHint.setPadding(dp(4), dp(6), dp(4), dp(6));
-        header.addView(scopeHint);
-
-        // 4. Statistics Dashboard (4-Grid Metrics Dashboard)
-        header.addView(buildMetricsCard());
-
-        // 5. Recording Groups
-        header.addView(sectionHeader("录音分组"));
+        // 4. Groups + Search + Segmented Filter (no redundant section headers)
         groups = column();
         header.addView(groups);
         renderGroups();
 
-        // 6. Search Bar & Segmented Filter
-        header.addView(sectionHeader("筛选与搜索"));
-        header.addView(buildSearchBar());
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbLp.setMargins(0, dp(8), 0, 0);
+        header.addView(buildSearchBar(), sbLp);
 
         LinearLayout.LayoutParams filterLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        filterLp.setMargins(0, dp(10), 0, dp(6));
+        filterLp.setMargins(0, dp(8), 0, dp(4));
         header.addView(buildSegmentedFilter(), filterLp);
 
         filterSummary = new TextView(this);
-        filterSummary.setText("筛选结果加载中…");
+        filterSummary.setText("");
         filterSummary.setTextSize(12);
         filterSummary.setTextColor(COLOR_SECONDARY_TEXT);
-        filterSummary.setPadding(dp(4), dp(4), dp(4), dp(4));
+        filterSummary.setPadding(dp(4), dp(2), dp(4), dp(2));
+        filterSummary.setVisibility(View.GONE);
         header.addView(filterSummary);
 
         emptyState = new TextView(this);
@@ -319,9 +331,281 @@ public final class SettingsActivity extends Activity {
             public View getView(int position, View recycled, ViewGroup parent) { return row(visible.get(position)); }
         };
         list.setAdapter(adapter);
-        setContentView(list);
-        list.requestApplyInsets();
+
+        // Build Page 2: Settings + Maintenance + About/Info + Repo
+        settingsScroll.addView(buildSettingsAndAboutPage());
+
+        contentFrame.addView(list, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        contentFrame.addView(settingsScroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(contentFrame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        View barDivider = new View(this);
+        barDivider.setBackgroundColor(COLOR_DIVIDER);
+        root.addView(barDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        root.addView(bottomBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        switchTab(0);
+        setContentView(root);
+        root.requestApplyInsets();
         handler.post(this::showOnboardingIfNeeded);
+    }
+
+    private TextView buildTabButton(String title, int index) {
+        TextView v = new TextView(this);
+        v.setText(title);
+        v.setTextSize(14);
+        v.setGravity(Gravity.CENTER);
+        v.setOnClickListener(view -> switchTab(index));
+        return v;
+    }
+
+    private void switchTab(int index) {
+        activeTab = index;
+        if (list != null) list.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
+        if (settingsScroll != null) settingsScroll.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
+        if (tabQueue != null) {
+            boolean active = index == 0;
+            tabQueue.setTextColor(active ? Color.WHITE : COLOR_SECONDARY_TEXT);
+            tabQueue.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tabQueue.setBackground(cardDrawable(active ? COLOR_ACCENT : COLOR_PILL_NEUTRAL, 0, 0, 12));
+        }
+        if (tabSettings != null) {
+            boolean active = index == 1;
+            tabSettings.setTextColor(active ? Color.WHITE : COLOR_SECONDARY_TEXT);
+            tabSettings.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tabSettings.setBackground(cardDrawable(active ? COLOR_ACCENT : COLOR_PILL_NEUTRAL, 0, 0, 12));
+        }
+        if (index == 1) refreshWatchdogInfo();
+    }
+
+    private View buildSettingsAndAboutPage() {
+        LinearLayout page = column();
+        page.setPadding(0, dp(8), 0, dp(16));
+
+        TextView pageTitle = new TextView(this);
+        pageTitle.setText("设置与关于");
+        pageTitle.setTextSize(22);
+        pageTitle.setTextColor(COLOR_PRIMARY_TEXT);
+        pageTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        pageTitle.setPadding(0, 0, 0, dp(12));
+        page.addView(pageTitle);
+
+        // 1. Core Settings
+        page.addView(sectionHeader("核心设置"));
+        LinearLayout settingsCard = column();
+        settingsCard.setBackground(cardDrawable(COLOR_CARD, COLOR_CARD_STROKE, 1, 16));
+        settingsCard.setPadding(dp(16), dp(6), dp(16), dp(6));
+
+        ModuleSettings s = ModuleSettings.load(this);
+        enabled = new Switch(this); enabled.setChecked(s.enabled);
+        summary = new Switch(this); summary.setChecked(s.aiSummaryEnabled);
+        conditions = new Switch(this); conditions.setChecked(s.respectRecorderConditions);
+        enabled.setOnCheckedChangeListener((b, v) -> save());
+        summary.setOnCheckedChangeListener((b, v) -> save());
+        conditions.setOnCheckedChangeListener((b, v) -> save());
+
+        settingsCard.addView(settingRow("自动处理录音", "后台自动排队转写", enabled));
+        settingsCard.addView(divider());
+        settingsCard.addView(settingRow("自动生成 AI 摘要", "转写完成后触发摘要", summary));
+        settingsCard.addView(divider());
+        settingsCard.addView(settingRow("仅遵循原应用条件", "关闭则有网即处理", conditions));
+        page.addView(settingsCard);
+
+        // 2. Maintenance Actions
+        page.addView(sectionHeader("维护操作"));
+        LinearLayout maintCard = column();
+        maintCard.setBackground(cardDrawable(COLOR_CARD, COLOR_CARD_STROKE, 1, 16));
+        maintCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        Button restartSettingsBtn = new Button(this);
+        restartSettingsBtn.setText("↻ 重启录音机进程");
+        restartSettingsBtn.setAllCaps(false);
+        restartSettingsBtn.setTextColor(COLOR_PRIMARY_TEXT);
+        restartSettingsBtn.setTextSize(13);
+        restartSettingsBtn.setMinHeight(dp(40));
+        restartSettingsBtn.setBackground(rippleDrawable(COLOR_PILL_NEUTRAL, COLOR_CARD_STROKE, COLOR_CARD_STROKE, 12));
+        restartSettingsBtn.setOnClickListener(v -> restartRecorderProcess());
+        maintCard.addView(restartSettingsBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+
+        resetQuarantine = new Button(this);
+        resetQuarantine.setText("↻ 重置 1008 隔离队列（0 条）");
+        resetQuarantine.setAllCaps(false);
+        resetQuarantine.setTextColor(COLOR_WARNING_TEXT);
+        resetQuarantine.setTextSize(13);
+        resetQuarantine.setMinHeight(dp(40));
+        resetQuarantine.setBackground(rippleDrawable(COLOR_WARNING_BG, COLOR_CARD_STROKE, COLOR_WARNING_TEXT, 12));
+        resetQuarantine.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("重置 1008 隔离队列")
+                .setMessage("清除所有 code=1008 隔离标记并允许重新重试？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确认重置", (d, w) -> request("reset_quarantine_1008", 0))
+                .show());
+        LinearLayout.LayoutParams rqLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        rqLp.setMargins(0, dp(8), 0, 0);
+        maintCard.addView(resetQuarantine, rqLp);
+        page.addView(maintCard);
+
+        // 3. About & Info
+        page.addView(sectionHeader("关于 / Info"));
+        LinearLayout aboutCard = column();
+        aboutCard.setBackground(cardDrawable(COLOR_CARD, COLOR_CARD_STROKE, 1, 16));
+        aboutCard.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+        String recorderVer;
+        try { recorderVer = "v" + getPackageManager().getPackageInfo(MainHook.TARGET, 0).versionName; }
+        catch (Exception e) { recorderVer = "未安装"; }
+
+        aboutCard.addView(infoRow("模块版本", "v" + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")"));
+        aboutCard.addView(divider());
+        aboutCard.addView(infoRow("宿主录音机", recorderVer));
+        aboutCard.addView(divider());
+        aboutCard.addView(infoRow("模块包名", getPackageName()));
+        aboutCard.addView(divider());
+        aboutCard.addView(infoRow("LSPosed 作用域", "录音机 + AI 语音摘记/无障碍助手"));
+        aboutCard.addView(divider());
+
+        aboutDiag = new TextView(this);
+        aboutDiag.setText("同步诊断：等待读取…");
+        aboutDiag.setTextSize(12);
+        aboutDiag.setTextColor(COLOR_SECONDARY_TEXT);
+        aboutDiag.setPadding(0, dp(6), 0, dp(4));
+        aboutCard.addView(aboutDiag);
+
+        aboutWatchdog = new TextView(this);
+        aboutWatchdog.setText("后台唤醒：暂无记录");
+        aboutWatchdog.setTextSize(12);
+        aboutWatchdog.setTextColor(COLOR_SECONDARY_TEXT);
+        aboutWatchdog.setPadding(0, dp(2), 0, dp(8));
+        aboutCard.addView(aboutWatchdog);
+
+        aboutCard.addView(divider());
+
+        TextView repoLabel = new TextView(this);
+        repoLabel.setText("项目代码地址（GitHub）");
+        repoLabel.setTextSize(13);
+        repoLabel.setTextColor(COLOR_PRIMARY_TEXT);
+        repoLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        repoLabel.setPadding(0, dp(8), 0, dp(4));
+        aboutCard.addView(repoLabel);
+
+        TextView repoLink = new TextView(this);
+        repoLink.setText(REPO_URL);
+        repoLink.setTextSize(12);
+        repoLink.setTextColor(COLOR_ACCENT);
+        repoLink.setPadding(0, 0, 0, dp(10));
+        repoLink.setOnClickListener(v -> openUrl(REPO_URL));
+        aboutCard.addView(repoLink);
+
+        LinearLayout repoActions = new LinearLayout(this);
+        repoActions.setOrientation(LinearLayout.HORIZONTAL);
+        Button openRepo = actionButton("打开 GitHub 仓库");
+        openRepo.setOnClickListener(v -> openUrl(REPO_URL));
+        LinearLayout.LayoutParams orLp = new LinearLayout.LayoutParams(0, dp(36), 1);
+        orLp.setMargins(0, 0, dp(8), 0);
+        repoActions.addView(openRepo, orLp);
+
+        Button copyRepo = actionButton("复制仓库地址");
+        copyRepo.setOnClickListener(v -> copy("项目代码地址", REPO_URL));
+        repoActions.addView(copyRepo, new LinearLayout.LayoutParams(0, dp(36), 1));
+        aboutCard.addView(repoActions);
+
+        page.addView(aboutCard);
+        refreshWatchdogInfo();
+        return page;
+    }
+
+    private View infoRow(String label, String value) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(7), 0, dp(7));
+        TextView k = new TextView(this);
+        k.setText(label);
+        k.setTextSize(13);
+        k.setTextColor(COLOR_SECONDARY_TEXT);
+        r.addView(k, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView v = new TextView(this);
+        v.setText(value);
+        v.setTextSize(13);
+        v.setTextColor(COLOR_PRIMARY_TEXT);
+        v.setGravity(Gravity.END);
+        r.addView(v);
+        return r;
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            copy("链接", url);
+            Toast.makeText(this, "无法打开浏览器，已复制链接", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void refreshWatchdogInfo() {
+        if (aboutWatchdog == null) return;
+        SharedPreferences wp = getSharedPreferences("watchdog", MODE_PRIVATE);
+        String outcome = wp.getString("outcome", "暂无后台唤醒记录");
+        long last = wp.getLong("lastAttempt", 0L);
+        String ts = last > 0 ? "（" + new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new Date(last)) + "）" : "";
+        aboutWatchdog.setText("后台唤醒" + ts + "：" + outcome);
+    }
+
+    private String findSuBinary() {
+        String[] candidates = new String[] {
+                "/system/bin/su", "/system/xbin/su", "/sbin/su",
+                "/debug_ramdisk/su", "/data/adb/ksu/bin/su",
+                "/data/adb/magisk/su", "/data/adb/ap/bin/su"
+        };
+        for (String path : candidates) {
+            File f = new File(path);
+            if (f.exists() && f.canExecute()) return path;
+        }
+        return null;
+    }
+
+    private void restartRecorderProcess() {
+        if (restartBtn != null) {
+            restartBtn.setEnabled(false);
+            restartBtn.setText("重启中…");
+        }
+        io.execute(() -> {
+            boolean restarted = false;
+            String su = findSuBinary();
+            if (su != null) {
+                try {
+                    String cmd = "am force-stop " + MainHook.TARGET
+                            + "; am force-stop com.coloros.accessibilityassistant"
+                            + "; sleep 0.4"
+                            + "; ACT=$(cmd package resolve-activity --brief " + MainHook.TARGET + " | tail -n 1)"
+                            + "; [ -n \"$ACT\" ] && am start -n \"$ACT\" >/dev/null 2>&1";
+                    java.lang.Process p = new ProcessBuilder(su, "-c", cmd).redirectErrorStream(true).start();
+                    restarted = p.waitFor(8, TimeUnit.SECONDS) && p.exitValue() == 0;
+                } catch (Throwable ignored) {
+                }
+            }
+            final boolean ok = restarted;
+            handler.post(() -> {
+                if (restartBtn != null) {
+                    restartBtn.setEnabled(true);
+                    restartBtn.setText("↻ 重启录音机");
+                }
+                if (ok) {
+                    Toast.makeText(this, "已重启录音机进程，正在刷新状态", Toast.LENGTH_SHORT).show();
+                    handler.postDelayed(() -> request("scan", 0), 1200);
+                } else {
+                    try {
+                        Intent info = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:" + MainHook.TARGET));
+                        info.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(info);
+                        Toast.makeText(this, "未授权 root，已打开录音机应用信息，点「强行停止」后返回即可", Toast.LENGTH_LONG).show();
+                    } catch (Exception e) {
+                        Toast.makeText(this, "未授权 root，请在 KernelSU 给本模块授权或手动重启录音机", Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+        });
     }
 
     private View settingRow(String title, String subtitle, Switch toggle) {
@@ -906,9 +1190,9 @@ public final class SettingsActivity extends Activity {
             if (resumed && requested == requestId) {
                 if (scan != null) {
                     scan.setEnabled(true);
-                    scan.setText("⟳ 立即检查与处理录音");
+                    scan.setText("⟳ 立即扫描");
                 }
-                if (statusSub != null) statusSub.setText("录音机尚未确认请求。请检查 LSPosed 两个作用域；若录音机未运行，请先打开它一次或等待系统后台检查。");
+                if (statusSub != null) statusSub.setText("未收到回执，可点右侧「重启录音机」");
             }
         }, 20000);
         loadStatus();
@@ -969,14 +1253,23 @@ public final class SettingsActivity extends Activity {
                     generation = incomingGeneration;
                     String message = status.getString("message", "尚未收到录音机回执，点扫描建立连接");
                     boolean connected = updated > 0 && age <= 45000;
+                    boolean versionMismatch = updated > 0 && !BuildConfig.VERSION_NAME.equals(status.getString("version"));
                     if (updated > 0 && age > 45000) message = "连接暂时中断 · 正在使用上次快照";
-                    if (updated > 0 && !BuildConfig.VERSION_NAME.equals(status.getString("version"))) message = "录音机内仍是旧模块，请重启录音机进程";
+                    if (versionMismatch) message = "录音机内仍是旧模块，点右侧「重启录音机」生效";
                     if (requested != 0 && status.getLong("request") >= requested) {
                         requested = 0;
                         if (scan != null) {
                             scan.setEnabled(true);
-                            scan.setText("⟳ 立即检查与处理录音");
+                            scan.setText("⟳ 立即扫描");
                         }
+                    }
+                    if (restartBtn != null && restartBtn.isEnabled()) {
+                        boolean highlight = versionMismatch || !connected;
+                        restartBtn.setTextColor(highlight ? COLOR_WARNING_TEXT : COLOR_PRIMARY_TEXT);
+                        restartBtn.setBackground(rippleDrawable(
+                                highlight ? COLOR_WARNING_BG : COLOR_PILL_NEUTRAL,
+                                COLOR_CARD_STROKE,
+                                highlight ? COLOR_WARNING_TEXT : COLOR_CARD_STROKE, 12));
                     }
                     boolean stale = incomingStale;
                     boolean stalenessChanged = snapshotStale != stale;
@@ -1004,21 +1297,22 @@ public final class SettingsActivity extends Activity {
                     }
 
                     if (statusSub != null) {
-                        StringBuilder sub = new StringBuilder();
-                        sub.append(message);
-                        if (updated > 0) sub.append("\n同步时间：").append(clockSec.format(new Date(updated)));
-                        long scheduledAt = status.getLong("scheduledAt");
-                        if (scheduledAt > 0) sub.append("  ·  核验于 ").append(clock.format(new Date(scheduledAt)));
-                        long bridgeReady = status.getLong("bridgeReadyAt");
-                        if (bridgeReady > 0) sub.append("  ·  桥接就绪");
-                        String schedule = status.getString("schedule", "");
-                        if (!schedule.isEmpty()) sub.append("\n巡检策略：").append(schedule);
-                        long scanAttempt = status.getLong("scanAttemptAt");
-                        if (scanAttempt > 0) sub.append("  ·  最近检查: ").append(scanLabel);
-                        String scanError = status.getString("lastScanError", "");
-                        if (!scanError.isEmpty()) sub.append(" (").append(scanError).append(")");
+                        StringBuilder sub = new StringBuilder(message);
+                        if (updated > 0) sub.append(" · ").append(clock.format(new Date(updated)));
                         statusSub.setText(sub.toString());
                     }
+
+                    if (aboutDiag != null) {
+                        StringBuilder diag = new StringBuilder("同步诊断：");
+                        diag.append(updated > 0 ? clockSec.format(new Date(updated)) : "未同步");
+                        String schedule = status.getString("schedule", "");
+                        if (!schedule.isEmpty()) diag.append(" · ").append(schedule);
+                        diag.append(" · 最近检查: ").append(scanLabel);
+                        String scanError = status.getString("lastScanError", "");
+                        if (!scanError.isEmpty()) diag.append(" (").append(scanError).append(")");
+                        aboutDiag.setText(diag.toString());
+                    }
+                    refreshWatchdogInfo();
 
                     int shownTotal = stale ? status.getInt("cached_total") : total;
                     int transcribed = stale ? status.getInt("cached_transcribed") : status.getInt("transcribed");
@@ -1034,10 +1328,9 @@ public final class SettingsActivity extends Activity {
                     if (metricSummarized != null) metricSummarized.setText(String.valueOf(summarized));
                     if (metricUnfinished != null) metricUnfinished.setText(String.valueOf(unfinished));
                     if (metricFooter != null) {
-                        metricFooter.setText("并发负载：转写 " + running + " / 3   ·   摘要 " + summaries + " / 1   ·   短文本跳过 " + skipped + "   ·   1008隔离 " + quarantined);
+                        metricFooter.setText("转写 " + running + "/3  ·  摘要 " + summaries + "/1  ·  跳过 " + skipped + "  ·  隔离 " + quarantined);
                     }
                     if (resetQuarantine != null) {
-                        resetQuarantine.setVisibility(quarantined > 0 ? View.VISIBLE : View.GONE);
                         resetQuarantine.setText("↻ 重置 1008 隔离队列（" + quarantined + " 条）");
                     }
                     if (metricBadge != null) {
