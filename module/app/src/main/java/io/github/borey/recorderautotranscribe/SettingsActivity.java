@@ -69,7 +69,7 @@ public final class SettingsActivity extends Activity {
     private String lastRenderedSelectedGroup = null;
     private final Runnable filterRunnable = this::applyFilter;
     private long updated, requested, generation, statusEpoch;
-    private boolean resumed, loading, snapshotLoaded, snapshotStale, applyingOnboarding;
+    private boolean resumed, loading, snapshotLoaded, snapshotStale, applyingOnboarding, autoRefreshSent;
     private final Runnable refresh = () -> loadStatus();
 
     private int dp(int v) { return (int)(v * getResources().getDisplayMetrics().density); }
@@ -1266,6 +1266,7 @@ public final class SettingsActivity extends Activity {
         }
         Bundle settings = call("get", null);
         Intent wake = new Intent(MainHook.SCAN_NOW_ACTION).setPackage(MainHook.TARGET)
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND | Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
                 .putExtra("token", settings.getString("token"));
         if (Build.VERSION.SDK_INT >= 34) {
             Bundle options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
@@ -1428,10 +1429,15 @@ public final class SettingsActivity extends Activity {
                         all.clear();
                         all.addAll(rows);
                         snapshotLoaded = true;
+                        autoRefreshSent = false;
                         renderGroups();
                         applyFilter();
                     } else if (stalenessChanged) {
                         notifyDataChanged();
+                    }
+                    if (stale && all.isEmpty() && !autoRefreshSent && requested == 0) {
+                        autoRefreshSent = true;
+                        handler.post(() -> request("refresh", 0));
                     }
                     updateTranscriptionProgress(shownTotal, transcribed, quarantined);
                     handler.removeCallbacks(refresh);

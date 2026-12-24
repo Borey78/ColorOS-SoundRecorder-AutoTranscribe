@@ -463,39 +463,47 @@ final class RecorderBridge {
                         +unavailable.getClass().getSimpleName()+": "+String.valueOf(unavailable.getMessage()));
             }
         }
-        AtomicReference<Bundle> response=new AtomicReference<>();
-        AtomicInteger responseCode=new AtomicInteger(Activity.RESULT_CANCELED);
-        CountDownLatch completed=new CountDownLatch(1);
         Intent call=new Intent(ModuleBridgeReceiver.ACTION)
                 .setComponent(new ComponentName(ModuleSettings.PACKAGE,ModuleBridgeReceiver.class.getName()))
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND | Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
                 .putExtra(ModuleBridgeReceiver.EXTRA_METHOD,method)
                 .putExtra(ModuleBridgeReceiver.EXTRA_ARGUMENT,arg);
         if(values!=null)call.putExtra(ModuleBridgeReceiver.EXTRA_VALUES,values);
-        BroadcastReceiver resultReceiver=new BroadcastReceiver(){
-            @Override public void onReceive(Context ignored,Intent intent){
-                responseCode.set(getResultCode());
-                Bundle result=getResultExtras(false);
-                response.set(result==null?new Bundle():new Bundle(result));
-                completed.countDown();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            AtomicReference<Bundle> response=new AtomicReference<>();
+            AtomicInteger responseCode=new AtomicInteger(Activity.RESULT_CANCELED);
+            CountDownLatch completed=new CountDownLatch(1);
+            BroadcastReceiver resultReceiver=new BroadcastReceiver(){
+                @Override public void onReceive(Context ignored,Intent intent){
+                    responseCode.set(getResultCode());
+                    Bundle result=getResultExtras(false);
+                    response.set(result==null?new Bundle():new Bundle(result));
+                    completed.countDown();
+                }
+            };
+            if(Build.VERSION.SDK_INT>=34) {
+                Bundle options=BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
+                context.sendOrderedBroadcast(call,null,options,resultReceiver,callbackHandler,
+                        Activity.RESULT_CANCELED,null,null);
+            } else {
+                throw new IllegalStateException("安全模块桥接需要 Android 14 或更高版本");
             }
-        };
-        if(Build.VERSION.SDK_INT>=34) {
-            Bundle options=BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
-            context.sendOrderedBroadcast(call,null,options,resultReceiver,callbackHandler,
-                    Activity.RESULT_CANCELED,null,null);
-        } else {
-            throw new IllegalStateException("安全模块桥接需要 Android 14 或更高版本");
+            try {
+                if(!completed.await(15,TimeUnit.SECONDS))throw new IllegalStateException("模块状态回执超时");
+            } catch(InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("等待模块状态回执时被中断",e);
+            }
+            Bundle result=response.get();
+            if(responseCode.get()==Activity.RESULT_OK) return result;
+            String err = result==null ? "" : result.getString("bridgeError", "");
+            if (attempt == 0 && err.isEmpty()) {
+                try { Thread.sleep(300); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                continue;
+            }
+            throw new IllegalStateException(err.isEmpty() ? "模块设置服务暂不可用" : err);
         }
-        try {
-            if(!completed.await(15,TimeUnit.SECONDS))throw new IllegalStateException("模块状态回执超时");
-        } catch(InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("等待模块状态回执时被中断",e);
-        }
-        Bundle result=response.get();
-        if(responseCode.get()!=Activity.RESULT_OK)
-            throw new IllegalStateException(result==null?"模块设置服务暂不可用":result.getString("bridgeError","模块设置服务暂不可用"));
-        return result;
+        throw new IllegalStateException("模块设置服务暂不可用");
     }
     private Class<?> cls(String name) throws Exception { return Class.forName(name, true, loader); }
     private Object field(String name, String field) throws Exception {
