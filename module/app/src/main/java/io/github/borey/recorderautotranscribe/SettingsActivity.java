@@ -578,15 +578,21 @@ public final class SettingsActivity extends Activity {
         io.execute(() -> {
             boolean restarted = false;
             String su = findSuBinary();
-            if (su != null) {
+            String[] suCandidates = su != null ? new String[] { su, "su" } : new String[] { "su" };
+            String cmd = "am force-stop " + MainHook.TARGET
+                    + "; am force-stop com.coloros.accessibilityassistant"
+                    + "; sleep 0.4"
+                    + "; ACT=$(cmd package resolve-activity --brief " + MainHook.TARGET + " | tail -n 1)"
+                    + "; [ -n \"$ACT\" ] && am start -n \"$ACT\" >/dev/null 2>&1"
+                    + "; sleep 1.2"
+                    + "; am start -n " + getPackageName() + "/" + SettingsActivity.class.getName() + " >/dev/null 2>&1";
+            for (String bin : suCandidates) {
                 try {
-                    String cmd = "am force-stop " + MainHook.TARGET
-                            + "; am force-stop com.coloros.accessibilityassistant"
-                            + "; sleep 0.4"
-                            + "; ACT=$(cmd package resolve-activity --brief " + MainHook.TARGET + " | tail -n 1)"
-                            + "; [ -n \"$ACT\" ] && am start -n \"$ACT\" >/dev/null 2>&1";
-                    java.lang.Process p = new ProcessBuilder(su, "-c", cmd).redirectErrorStream(true).start();
-                    restarted = p.waitFor(8, TimeUnit.SECONDS) && p.exitValue() == 0;
+                    java.lang.Process p = new ProcessBuilder(bin, "-c", cmd).redirectErrorStream(true).start();
+                    if (p.waitFor(10, TimeUnit.SECONDS) && p.exitValue() == 0) {
+                        restarted = true;
+                        break;
+                    }
                 } catch (Throwable ignored) {
                 }
             }
@@ -679,6 +685,7 @@ public final class SettingsActivity extends Activity {
         metricTranscribedDelta = (TextView) transNumRow.getChildAt(1);
         metricTranscribedDelta.setTextColor(COLOR_SUCCESS_TEXT);
         metricTranscribedDelta.setBackground(cardDrawable(COLOR_SUCCESS_BG, 0, 0, 6));
+        metricTranscribedDelta.setOnClickListener(v -> resetDeltaBaselines());
         grid1.addView(cellTrans, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         card.addView(grid1);
 
@@ -692,6 +699,7 @@ public final class SettingsActivity extends Activity {
         metricSummarizedDelta = (TextView) summNumRow.getChildAt(1);
         metricSummarizedDelta.setTextColor(COLOR_ACCENT);
         metricSummarizedDelta.setBackground(cardDrawable(COLOR_PILL_NEUTRAL, 0, 0, 6));
+        metricSummarizedDelta.setOnClickListener(v -> resetDeltaBaselines());
         grid2.addView(cellSumm, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         LinearLayout cellUnfin = metricCell("待处理", COLOR_WARNING_TEXT);
@@ -1166,26 +1174,6 @@ public final class SettingsActivity extends Activity {
         return "";
     }
 
-    private String inlineFailureReason(Bundle row) {
-        StringBuilder sb = new StringBuilder();
-        String error = row.getString("error", "").trim();
-        String transcription = row.getString("transcription", "").trim();
-        String summaryState = row.getString("summary", "").trim();
-
-        if (row.getBoolean("quarantined1008")) {
-            sb.append("转写已隔离 (1008)：原服务连续拒绝，已导出待电脑端兜底");
-        } else if (!row.getBoolean("complete") && (!error.isEmpty() || failed(transcription))) {
-            String detail = !error.isEmpty() ? error : transcription;
-            sb.append("转写失败：").append(detail).append(explainCodeHint(detail));
-        }
-
-        if (!shortText(row) && !row.getBoolean("summaryDone") && failed(summaryState)) {
-            if (sb.length() > 0) sb.append("\n");
-            sb.append("摘要失败：").append(summaryState).append(explainCodeHint(summaryState));
-        }
-        return sb.toString();
-    }
-
     private void showResults(Bundle row) {
         final ArrayList<String> labels = new ArrayList<>();
         final ArrayList<String> targets = new ArrayList<>();
@@ -1488,7 +1476,10 @@ public final class SettingsActivity extends Activity {
                     if (metricUnfinished != null) metricUnfinished.setText(String.valueOf(unfinished));
 
                     if (transcribed >= 0 && shownTotal > 0) {
-                        if (baseTranscribed < 0) baseTranscribed = transcribed;
+                        if (baseTranscribed < 0 || transcribed < baseTranscribed) {
+                            baseTranscribed = transcribed;
+                            getSharedPreferences("ui_stats", MODE_PRIVATE).edit().putInt("last_seen_transcribed", baseTranscribed).apply();
+                        }
                         lastLiveTranscribed = transcribed;
                         int td = transcribed - baseTranscribed;
                         if (metricTranscribedDelta != null) {
@@ -1501,7 +1492,10 @@ public final class SettingsActivity extends Activity {
                         }
                     }
                     if (summarized >= 0 && shownTotal > 0) {
-                        if (baseSummarized < 0) baseSummarized = summarized;
+                        if (baseSummarized < 0 || summarized < baseSummarized) {
+                            baseSummarized = summarized;
+                            getSharedPreferences("ui_stats", MODE_PRIVATE).edit().putInt("last_seen_summarized", baseSummarized).apply();
+                        }
                         lastLiveSummarized = summarized;
                         int sd = summarized - baseSummarized;
                         if (metricSummarizedDelta != null) {
@@ -1749,6 +1743,18 @@ public final class SettingsActivity extends Activity {
         return card;
     }
 
+    private void resetDeltaBaselines() {
+        if (lastLiveTranscribed >= 0) baseTranscribed = lastLiveTranscribed;
+        if (lastLiveSummarized >= 0) baseSummarized = lastLiveSummarized;
+        SharedPreferences.Editor ed = getSharedPreferences("ui_stats", MODE_PRIVATE).edit();
+        if (baseTranscribed >= 0) ed.putInt("last_seen_transcribed", baseTranscribed);
+        if (baseSummarized >= 0) ed.putInt("last_seen_summarized", baseSummarized);
+        ed.apply();
+        if (metricTranscribedDelta != null) metricTranscribedDelta.setVisibility(View.GONE);
+        if (metricSummarizedDelta != null) metricSummarizedDelta.setVisibility(View.GONE);
+        Toast.makeText(this, "已重置增量计数基线", Toast.LENGTH_SHORT).show();
+    }
+
     @Override protected void onResume() {
         super.onResume();
         SharedPreferences sp = getSharedPreferences("ui_stats", MODE_PRIVATE);
@@ -1760,12 +1766,6 @@ public final class SettingsActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
-        if (lastLiveTranscribed >= 0 || lastLiveSummarized >= 0) {
-            SharedPreferences.Editor ed = getSharedPreferences("ui_stats", MODE_PRIVATE).edit();
-            if (lastLiveTranscribed >= 0) ed.putInt("last_seen_transcribed", lastLiveTranscribed);
-            if (lastLiveSummarized >= 0) ed.putInt("last_seen_summarized", lastLiveSummarized);
-            ed.apply();
-        }
         resumed = false;
         handler.removeCallbacks(refresh);
         handler.removeCallbacks(filterRunnable);

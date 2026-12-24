@@ -1,44 +1,47 @@
-# 录音自动转写 1.5.0（versionCode 25）
+# 录音自动转写 1.7.4（versionCode 32）
 
-这是给 ColorOS 录音机使用的 LSPosed 模块。模块调用录音机和 AI 语音摘记服务处理转写与摘要，不提供独立 AI，也不改变原应用的账号、协议、网络或服务配额。1.5.0 适配 ColorOS 录音机 17.7.10 与 AI 语音摘记 17.1.24，并把任务登记、任务启动、桥接就绪、扫描尝试、扫描快照保存和扫描失败分开记录。目标设备已安装验证：周期任务登记、扫描快照保存、真实转写提交、AI 摘要生成与摘要落库均通过。
+给 ColorOS 录音机使用的 LSPosed 模块。模块复用录音机和 AI 语音摘记原服务处理转写与摘要，不提供独立 AI，也不修改原应用的账号、协议、网络或服务配额。
 
-## 1.5.0 处理规则
+- 仓库地址：`https://github.com/Borey78/ColorOS-SoundRecorder-AutoTranscribe`
+- 最新 Release：见 [GitHub Releases](https://github.com/Borey78/ColorOS-SoundRecorder-AutoTranscribe/releases)
 
-- 首次安装时自动处理默认关闭。用户主动开启后模块才会扫描并提交待处理记录。
-- 管理页只以录音机本地数据库中的录音为准，不创建、同步或导出独立的录音、转写或摘要副本。摘要仍保存在录音机数据库，没有独立的摘要文件路径。
-- 转写最多同时处理 3 条；AI 摘要最多同时处理 1 条。
-- 录音机 17.7.10 的设置页提供“录音自动转写”入口，打开模块管理页；模块仍须单独安装并在 LSPosed 启用。
-- 后台入口继续复用录音机自身的 15 分钟周期 Job，不添加常驻前台服务、精确闹钟或 Wi-Fi／充电约束。JobService 会等到扫描快照写入后再结束任务；重复唤醒合并处理。Android/Oplus 仍可能延后任务。
-- Android 重启后，Job 不依赖系统跨重启保留；按设计在用户首次打开录音机时重新登记。没有开机接收器，因此不承诺重启后在用户打开录音机前自动恢复。
-- 管理页分别显示周期任务登记、最近任务启动、桥接就绪、最近队列检查、最近成功并保存的扫描时间及失败原因。周期任务登记成功不代表扫描成功；摘要只有在原录音机数据库出现保存记录后才计为完成。
-- 文件未变化且转写、摘要都已完成的条目，在同一录音机进程中最多 1 小时复用已核实状态，之后重新核对。打开管理页只读取状态，手动按钮用于立即检查。
-- 原服务返回 `100013` 时显示“文本不足 100 字，原服务已跳过”，不自动反复提交摘要。
-- 重启后若无法从录音机数据库确认某条摘要的最终状态，模块不会自动重交，以免重复生成。长期无法核实时，列表提供“确认重新生成摘要”；只有用户明确确认后才清除旧等待状态。
+## v1.6.0 – v1.7.4 核心更新
+
+- **KernelSU 后台保活修复（Watchdog）**：优先使用非 root 广播（带 `FLAG_INCLUDE_STOPPED_PACKAGES` 与 `BroadcastOptions.setShareIdentityEnabled(true)`）及轻量 ContentProvider 唤醒录音机，再多路径探测 `su` 兜底；无 root 授权时不再因找不到 `su` 抛异常崩溃。已在目标设备强杀录音机后实测无 root 冷启动拉起成功。
+- **`code=1008` 失败隔离与导出**：原服务连续返回 `1008`（拒绝转写）按指数退避并在达到 3 次后自动移入隔离终态，避免无限空转耗电；同步导出隔离计数与清单到 `bridge.xml` 及 `/data/user/0/com.coloros.soundrecorder/files/quarantine_1008.json`（供电脑端兜底转写），并在第二页提供一键「重置 1008 隔离队列」。
+- **精简双页界面（`队列` / `设置与关于`）**：
+  - 第一页只保留状态栏、一键「立即扫描 / 重启录音机」、统计仪表盘、搜索与录音列表；砍掉多余说明小字。
+  - 第二页收纳核心开关、维护操作（重启录音机、重置 1008 隔离）、同步/Watchdog 诊断信息、版本信息及 GitHub 仓库入口。
+- **统计与进度增强**：
+  - 新增仅统计转写的细进度条与百分比（自动剔除无法转写/转写失败/1008 隔离项，不计入 AI 摘要；全部可转写录音完成后变绿显示 `100% · 已完成`）。
+  - 底部并发负载带颜色区分（`● 转写 N/3` 运行亮绿、`● 摘要 N/1` 运行亮蓝、`隔离 N` 非零标红）。
+  - `已转写` / `已摘要` 数字旁新增 `+N` 增量角标，跨切屏持久化记录无人值守新增条数，点击角标可手动重置基线。
+- **外层错误码与文件定位**：
+  - 失败条目直接在状态徽章展示错误码（如 `● 摘要失败 100001`、`● 已隔离 1008`），详细原因与原应用跳转入口收敛在「结果详情」二级弹窗。
+  - 「文件位置」支持一键跳转 ColorOS 文件管理器 / DocumentsUI 定位原录音目录，同时保留原录音与录音机私有目录转写 `.txt` 路径复制。
+- **跨进程通信加固**：回传快照的有序广播补齐 `FLAG_RECEIVER_FOREGROUND | FLAG_INCLUDE_STOPPED_PACKAGES` 与自动重试；冷启动空列表时自动触发一次刷新拉齐。
+
+## 处理规则
+
+- 首次安装时自动处理默认关闭，开启后才会扫描并排队待处理录音。
+- 管理页以录音机本地数据库为准，不生成独立录音/摘要副本；摘要保存在录音机数据库，无独立文件路径。
+- 并发上限：转写最多同时 3 条；AI 摘要最多同时 1 条。
+- 错误码归类：
+  - `100013`：文本不足 100 字，原服务正常跳过，不重试。
+  - `100001` / `100021`：AI 摘要原服务拒绝/不可重试终态，不自动反复提交。
+  - `100010`：网络错误，按退避策略重试。
+  - `1008`：转写被原服务拒绝，连续 3 次失败后自动隔离并写入 `quarantine_1008.json`。
 
 ## 安装与启用
 
-1.5.0 的签名构建已在目标设备（OPPO PMA110 / Android 17 / ColorOS 录音机 17.7.10 / AI 语音摘记 17.1.24）安装验证：LSPosed 日志确认 `recorder 17.7.10 hooks active` 与 `AI summary service 17.1.24 hook active`，真实转写提交、AI 摘要提交与摘要落库（`summary saved`）均通过，扫描快照状态写入正常。验证摘要见 [outputs/verification-v1.5.0.md](outputs/verification-v1.5.0.md)。
+1. 从 [Releases](https://github.com/Borey78/ColorOS-SoundRecorder-AutoTranscribe/releases) 下载已签名 APK 安装。
+2. 在 LSPosed 启用模块并勾选两个作用域：
+   - `com.coloros.soundrecorder`（录音）
+   - `com.coloros.accessibilityassistant`（AI 语音摘记／无障碍助手）
+3. 点模块主页右侧 **「↻ 重启录音机」** 按钮（或手动重启上述两个进程）即可生效；建议在系统电池设置里允许本模块完全后台行为，并在 KernelSU 中按需授予 root 权限以启用一键重启与兜底冷启动。
 
-在 LSPosed 启用模块，并同时勾选两个作用域：
+## 兼容与验证环境
 
-- `com.coloros.soundrecorder`（录音）
-- `com.coloros.accessibilityassistant`（AI 语音摘记／无障碍助手）
-
-安装、更新或修改作用域后，应重启上述两个应用进程。首次使用还需按录音机提示确认转写服务协议；这不替代模块内对自动处理的确认。
-
-## 兼容范围
-
-当前只对以下组合进行适配（1.5.0）：
-
-- ColorOS 录音机 17.7.10
-- AI 语音摘记／无障碍助手 17.1.24
-- Android 16／17（已在本机 Android 17 验证）
-- Root + LSPosed
-
-1.5.0 更新了新版录音机与无障碍助手的混淆类/方法映射，并验证真实转写提交、AI 摘要生成与摘要落库。其他录音机、助手、Android 或 LSPosed 版本未作兼容承诺。
-
-## 设备验收状态
-
-1.5.0 设备验证中，模块成功登记 15 分钟周期任务并保存扫描快照（total=280），桥接状态显示 transcribed=131、summarized=8；LSPosed 日志记录了真实转写提交 `accepted=true`、摘要事件 `start`／`render_finished` 以及 `summary saved id=10368/10369/10374/10376`。设备验证记录见 [outputs/verification-v1.5.0.md](outputs/verification-v1.5.0.md)。模块还没有发布到酷安。
-
-历史验收清单见 [outputs/verification-v1.4.0.md](outputs/verification-v1.4.0.md)。
+- 设备：OPPO PMA110 / Android 17 / KernelSU + LSPosed
+- 宿主：ColorOS 录音机 `17.7.10` + AI 语音摘记／无障碍助手 `17.1.24`
+- 历史验收记录：[outputs/verification-v1.5.0.md](outputs/verification-v1.5.0.md)、[outputs/verification-v1.4.0.md](outputs/verification-v1.4.0.md)
